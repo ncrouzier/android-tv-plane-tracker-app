@@ -13,7 +13,8 @@ An Android TV / Google TV app that shows the aircraft flying above your TV, live
 | Board | An airport-style board with letters that riffle into place |
 
 Spotlight, Radar and Sky also show a photo of that exact aircraft, when airport-data.com has one, with
-the photographer credited.
+the photographer credited. Its terms allow this in non-commercial apps only, so do not sell this app or put
+adverts in it while it uses those photos.
 
 Where the aircraft sends it, the app shows the altitude it is climbing or descending to. Departure and arrival
 airports come from published schedules, so private and some other flights have none.
