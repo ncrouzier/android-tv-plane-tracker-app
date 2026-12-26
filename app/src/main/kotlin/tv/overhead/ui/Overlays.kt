@@ -28,8 +28,15 @@ import androidx.compose.ui.unit.dp
 import tv.overhead.BuildConfig
 import tv.overhead.SearchState
 import tv.overhead.data.*
-import tv.overhead.model.Geo
+import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.Locale
+
+private fun clockText(context: android.content.Context, clock: Clock): String = when (clock) {
+    Clock.AUTO -> DateFormat.getTimeFormat(context)
+    Clock.H12 -> SimpleDateFormat("h:mm a", Locale.getDefault())
+    Clock.H24 -> SimpleDateFormat("HH:mm", Locale.getDefault())
+}.format(Date())
 
 /** Place, live status and clock along the top of every display. */
 @Composable
@@ -51,7 +58,7 @@ fun StatusBar(scene: Scene, modifier: Modifier = Modifier) {
         Row(plate, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Label(status, Type.small, color = color)
             Label(scene.home.name, Type.small, Modifier.widthIn(max = 200.dp), Ink.text)
-            Label(DateFormat.getTimeFormat(context).format(Date()), Type.small, color = Ink.text)
+            Label(clockText(context, scene.prefs.clock), Type.small, color = Ink.text)
         }
     }
 }
@@ -75,30 +82,6 @@ fun ModeStrip(mode: Mode, update: Release?, modifier: Modifier = Modifier) {
     }
 }
 
-class MenuItem(val name: String, val value: String, val change: ((Int) -> Unit)?, val open: (() -> Unit)? = null)
-
-private fun <T> cycle(list: List<T>, current: T, by: Int) = list[Math.floorMod(list.indexOf(current) + by, list.size)]
-
-fun menuItems(p: Prefs, update: ((Prefs) -> Prefs) -> Unit, changePlace: () -> Unit): List<MenuItem> {
-    val facings = listOf<Int?>(null) + (0 until 360 step 45)
-    return listOfNotNull(
-        MenuItem("Display", p.mode.title, { d -> update { it.copy(mode = cycle(Mode.entries, it.mode, d)) } }),
-        MenuItem("Range", p.rangeLabel, { d -> update { it.copy(rangeIndex = (it.rangeIndex + d).coerceIn(0, 4)) } }),
-        MenuItem("Units", p.units.title, { d -> update { it.copy(units = cycle(Units.entries, it.units, d)) } }),
-        MenuItem(
-            "Direction you face when watching", p.facing?.let { Geo.compassName(it.toDouble()).replaceFirstChar(Char::uppercase) } ?: "Not set",
-            { d -> update { it.copy(facing = cycle(facings, it.facing, d)) } },
-        ),
-        if (p.facing == null) null else MenuItem("Top of the radar", if (p.radarFacingUp) "The way you face" else "North", { update { it.copy(radarFacingUp = !it.radarFacingUp) } }),
-        MenuItem(
-            "Change display automatically", if (p.rotateMinutes == 0) "Off" else if (p.rotateMinutes == 1) "Every minute" else "Every ${p.rotateMinutes} minutes",
-            { d -> update { it.copy(rotateMinutes = cycle(listOf(0, 1, 5, 15), it.rotateMinutes, d)) } },
-        ),
-        if (p.place == null) null else MenuItem("Demo traffic", if (p.demo) "On" else "Off", { update { it.copy(demo = !it.demo) } }),
-        MenuItem("Location", p.place?.name ?: "Not set", null, changePlace),
-    )
-}
-
 /** The last line of the menu: which version this is, and any newer one. */
 fun versionItem(state: UpdateState, open: () -> Unit) = MenuItem(
     "App version ${BuildConfig.VERSION_NAME}",
@@ -110,13 +93,13 @@ fun versionItem(state: UpdateState, open: () -> Unit) = MenuItem(
         is UpdateState.Installing -> "Installing. Confirm when asked, then reopen the app"
         is UpdateState.Failed -> "${state.message}. OK to retry"
     },
-    null, open,
+    null, open = open,
 )
 
 @Composable
-fun Menu(items: List<MenuItem>, selected: Int, modifier: Modifier = Modifier) {
+fun Menu(page: Page, items: List<MenuItem>, selected: Int, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxHeight().width(400.dp).background(Ink.black).padding(start = 20.dp, end = SafeX - 8.dp, top = SafeY)) {
-        Label("Menu", Type.title, Modifier.padding(start = 12.dp, bottom = 10.dp))
+        Label(page.title, Type.title, Modifier.padding(start = 12.dp, bottom = 10.dp))
         items.forEachIndexed { i, item ->
             val on = i == selected
             Row(
@@ -127,11 +110,11 @@ fun Menu(items: List<MenuItem>, selected: Int, modifier: Modifier = Modifier) {
                     Label(item.name, Type.small, color = if (on) Ink.black else Ink.dim)
                     Label(item.value, Type.body, maxLines = 2, color = if (on) Ink.black else Ink.text)
                 }
-                if (on) Label(if (item.change != null) "◀ ▶" else "OK", Type.small, color = Ink.black)
+                if (on) Label(if (item.change != null) "◀ ▶" else if (item.page != null) "▶" else "OK", Type.small, color = Ink.black)
             }
         }
         Spacer(Modifier.weight(1f))
-        Label("Flight data: adsb.lol, adsb.fi. Routes: adsbdb. Place search: Open-Meteo.", Type.small, Modifier.padding(start = 12.dp, bottom = SafeY), maxLines = 3)
+        Label(if (page != Page.MAIN) "Back returns to the menu." else "Flight data: adsb.lol, adsb.fi. Routes: adsbdb. Place search: Open-Meteo.", Type.small, Modifier.padding(start = 12.dp, bottom = SafeY), maxLines = 3)
     }
 }
 

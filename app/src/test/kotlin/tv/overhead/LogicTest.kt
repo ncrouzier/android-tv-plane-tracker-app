@@ -131,6 +131,9 @@ class LogicTest {
     @Test fun settingsSurviveRestart() {
         val store = org.robolectric.RuntimeEnvironment.getApplication().getSharedPreferences("t", 0)
         Settings(store).update { it.copy(mode = Mode.SKY, facing = 0, place = Place("Leeds", "UK", LatLon(53.8, -1.55), 47.0), units = Units.METRIC, rangeIndex = 4) }
+        val all = Prefs(theme = Theme.RED, units = Units.METRIC, altitudeUnits = Units.AVIATION, speedUnits = Units.IMPERIAL, rotateThrough = setOf(Mode.MAP), dimAfterDark = true, clock = Clock.H24,
+            zoomIndex = 5, mapStyle = MapStyle.COLOUR, mapDetails = false, sweep = false, airports = false, trails = false, labels = LabelStyle.NAME, labelSize = 2, traffic = Traffic.OTHER, minAltitudeFt = 5_000)
+        org.robolectric.RuntimeEnvironment.getApplication().getSharedPreferences("options", 0).let { o -> Settings(o).update { all }; assertEquals(all, Settings(o).prefs.value) }
         val p = Settings(store).prefs.value
         assertEquals(Mode.SKY, p.mode); assertEquals(0, p.facing); assertEquals("Leeds", p.place!!.name); assertEquals(200_000.0, p.rangeMetres, 0.0)
     }

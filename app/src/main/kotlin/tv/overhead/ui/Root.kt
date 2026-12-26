@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -19,6 +20,7 @@ import kotlinx.coroutines.delay
 import tv.overhead.SearchState
 import tv.overhead.SkyState
 import tv.overhead.data.*
+import tv.overhead.model.Geo
 
 @Composable
 fun Root(
@@ -26,6 +28,7 @@ fun Root(
     onDevice: () -> Unit, onSearch: (String) -> Unit, onPick: (Place) -> Unit,
     updates: UpdateState = UpdateState.Unknown, onUpdate: () -> Unit = {},
 ) {
+    if (Ink.theme != prefs.theme) Ink.theme = prefs.theme
     var settingUp by remember { mutableStateOf(!prefs.ready) }
     if (settingUp) {
         BackHandler(enabled = prefs.ready) { settingUp = false }
@@ -40,11 +43,26 @@ private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> 
     val scene = Scene(sky, prefs)
     val focus = remember { FocusRequester() }
     var menu by remember { mutableStateOf(false) }
+    var page by remember { mutableStateOf(Page.MAIN) }
     var selected by remember { mutableIntStateOf(0) }
+    var resetting by remember { mutableStateOf(false) }
     var pinned by remember { mutableStateOf<String?>(null) }
     var presses by remember { mutableIntStateOf(0) }
     var strip by remember { mutableStateOf(true) }
-    val items = menuItems(prefs, update, changePlace) + versionItem(updates, onUpdate)
+    fun go(to: Page) {
+        // Going back lands on the line that led here.
+        selected = if (to == Page.MAIN && page != Page.MAIN) mainMenu(prefs, update) {}.indexOfFirst { it.page == page } else 0
+        page = to
+        resetting = false
+    }
+    val items = when (page) {
+        Page.MAIN -> mainMenu(prefs, update, ::go) + versionItem(updates, onUpdate)
+        Page.GENERAL -> pageItems(page, prefs, update) + generalItems(prefs, update, changePlace, resetting) {
+            if (resetting) update { it.reset(Settings.defaultUnits()) }
+            resetting = !resetting
+        }
+        else -> pageItems(page, prefs, update)
+    }
 
     LaunchedEffect(Unit) { focus.requestFocus() }
     LaunchedEffect(presses) { strip = true; delay(4500); strip = false }
@@ -52,10 +70,10 @@ private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> 
     LaunchedEffect(prefs.rotateMinutes, presses, menu) {
         while (prefs.rotateMinutes > 0 && !menu) {
             delay(prefs.rotateMinutes * 60_000L)
-            update { it.copy(mode = Mode.entries[(it.mode.ordinal + 1) % Mode.entries.size]) }
+            update { it.copy(mode = it.nextInRotation() ?: it.mode) }
         }
     }
-    BackHandler(enabled = menu) { menu = false }
+    BackHandler(enabled = menu) { if (page == Page.MAIN) menu = false else go(Page.MAIN) }
 
     fun step(by: Int) {
         val list = scene.near(SystemClock.elapsedRealtime())
@@ -76,7 +94,8 @@ private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> 
             val item = items[selected.coerceAtMost(items.lastIndex)]
             when {
                 open -> menu = false
-                dy != 0 -> selected = (selected + dy).coerceIn(0, items.lastIndex)
+                dy != 0 -> { selected = (selected + dy).coerceIn(0, items.lastIndex); resetting = false }
+                dx > 0 && item.page != null -> item.open?.invoke()
                 dx != 0 -> item.change?.invoke(dx)
                 item.open != null -> item.open.invoke()
                 else -> item.change?.invoke(1)
@@ -85,7 +104,7 @@ private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> 
         }
         presses++
         when {
-            ok || open -> { menu = true; selected = 0 }
+            ok || open -> { menu = true; page = Page.MAIN; selected = 0; resetting = false }
             dx != 0 -> update { it.copy(mode = Mode.entries[Math.floorMod(it.mode.ordinal + dx, Mode.entries.size)]) }
             prefs.mode == Mode.SPOTLIGHT -> step(dy)
             else -> update { it.copy(rangeIndex = (it.rangeIndex - dy).coerceIn(0, 4)) }
@@ -111,9 +130,13 @@ private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> 
             }
             StatusBar(scene, Modifier.align(Alignment.TopCenter))
         }
+        if (prefs.dimAfterDark) {
+            val dark = remember(scene.home, minute) { Geo.sunElevation(scene.home.position, System.currentTimeMillis()) < -4 }
+            if (dark) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)))
+        }
         AnimatedVisibility(strip && !menu, Modifier.align(Alignment.BottomCenter).padding(bottom = SafeY), enter = fadeIn(), exit = fadeOut()) { ModeStrip(prefs.mode, (updates as? UpdateState.Available)?.release) }
         AnimatedVisibility(menu, Modifier.align(Alignment.CenterEnd), enter = slideInHorizontally(tween(220)) { it }, exit = slideOutHorizontally(tween(180)) { it }) {
-            Menu(items, selected.coerceAtMost(items.lastIndex))
+            Menu(page, items, selected.coerceAtMost(items.lastIndex))
         }
     }
 }

@@ -31,7 +31,7 @@ fun SpotlightScreen(scene: Scene, pinned: String?) {
     val (zenith, horizon) = rememberSky(scene)
     Box(
         Modifier.fillMaxSize()
-            .background(Brush.verticalGradient(listOf(lerp(zenith, Color.Black, 0.35f), lerp(horizon, Color.Black, 0.45f))))
+            .background(Brush.verticalGradient(listOf(lerp(zenith, Ink.black, 0.35f), lerp(horizon, Ink.black, 0.45f))))
             .padding(horizontal = SafeX),
     ) {
         if (s == null) {
@@ -39,7 +39,7 @@ fun SpotlightScreen(scene: Scene, pinned: String?) {
             return@Box
         }
         val a = s.aircraft
-        val u = scene.prefs.units
+        val u = scene.prefs.measures
         val route = scene.sky.routeFor(s)
         val soft = Ink.text.copy(alpha = 0.78f)
         Row(Modifier.fillMaxSize().padding(top = 80.dp, bottom = 78.dp)) {

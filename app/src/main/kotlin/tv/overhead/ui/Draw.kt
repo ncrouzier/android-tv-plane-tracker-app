@@ -12,7 +12,8 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.unit.dp
-import tv.overhead.data.Units
+import tv.overhead.data.LabelStyle
+import tv.overhead.data.Prefs
 import tv.overhead.model.Shape
 import tv.overhead.model.Sighting
 
@@ -100,10 +101,10 @@ class Mark(val s: Sighting, val at: Offset, val heading: Float, val alpha: Float
  * aircraft is drawn on top and gets first choice of label position.
  */
 fun DrawScope.aircraftWithLabels(
-    marks: List<Mark>, focus: String?, m: TextMeasurer, labels: Labeller, bounds: Rect, units: Units, backdrop: Boolean = false,
+    marks: List<Mark>, focus: String?, m: TextMeasurer, labels: Labeller, bounds: Rect, prefs: Prefs, backdrop: Boolean = false,
 ) {
     val order = marks.sortedByDescending { it.s.aircraft.hex == focus }
-    fun sizeOf(k: Mark) = (if (k.s.aircraft.hex == focus) 30.dp else if (k.s.aircraft.shape == Shape.JET) 22.dp else 18.dp).toPx()
+    fun sizeOf(k: Mark) = (if (k.s.aircraft.hex == focus) 30.dp else if (k.s.aircraft.shape == Shape.JET) 22.dp else 18.dp).toPx() * (1 + (prefs.labelScale - 1) * 0.7f)
     fun colorOf(k: Mark) = when {
         k.s.aircraft.emergency -> Ink.red
         k.s.aircraft.hex == focus -> Ink.magenta
@@ -115,15 +116,17 @@ fun DrawScope.aircraftWithLabels(
         aircraft(shape, k.at, k.heading, sizeOf(k), colorOf(k).copy(alpha = k.alpha))
         labels.reserve(Rect(k.at, sizeOf(k) * 0.4f))
     }
+    val style = Type.small.let { it.copy(fontSize = it.fontSize * prefs.labelScale) }
     for (k in order) {
         if (!k.withLabel) continue
         val a = k.s.aircraft
         val focused = a.hex == focus
-        val name = m.measure(a.label, Type.small.copy(color = if (focused) Ink.magenta else Ink.text))
+        if (prefs.labels == LabelStyle.NONE && !focused) continue
+        val name = m.measure(a.label, style.copy(color = if (focused) Ink.magenta else Ink.text))
         val climb = a.climbFpm ?: 0
         val arrow = if (climb > 400) " ↑" else if (climb < -400) " ↓" else ""
-        val alt = m.measure(units.altitude(a.altitudeFt) + arrow, Type.small.copy(color = if (focused) Ink.text else colorOf(k)))
-        val box = Size(maxOf(name.size.width, alt.size.width).toFloat(), (name.size.height + alt.size.height).toFloat())
+        val alt = if (prefs.labels == LabelStyle.NAME) null else m.measure(prefs.measures.altitude(a.altitudeFt) + arrow, style.copy(color = if (focused) Ink.text else colorOf(k)))
+        val box = Size(maxOf(name.size.width, alt?.size?.width ?: 0).toFloat(), (name.size.height + (alt?.size?.height ?: 0)).toFloat())
         val p = labels.place(a.hex, k.at, sizeOf(k) * 0.62f, box, bounds, must = focused) ?: continue
         if (backdrop) {
             val pad = 4.dp.toPx()
@@ -131,6 +134,6 @@ fun DrawScope.aircraftWithLabels(
         }
         val alpha = k.alpha.coerceAtLeast(0.8f)
         drawText(name, topLeft = p, alpha = alpha)
-        drawText(alt, topLeft = Offset(p.x, p.y + name.size.height), alpha = alpha)
+        if (alt != null) drawText(alt, topLeft = Offset(p.x, p.y + name.size.height), alpha = alpha)
     }
 }
