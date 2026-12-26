@@ -17,6 +17,7 @@ import tv.overhead.data.Photos
 import tv.overhead.data.seenPhrase
 import tv.overhead.SkyState
 import tv.overhead.data.Prefs
+import tv.overhead.data.Traffic
 import tv.overhead.model.*
 
 /** Everything a display needs to draw itself. */
@@ -25,7 +26,17 @@ class Scene(val sky: SkyState, val prefs: Prefs) {
 
     /** Aircraft within range and above the horizon, nearest first. */
     fun near(now: Long) = all(now).filter { it.distance <= prefs.rangeMetres }
-    fun all(now: Long) = sightings(sky.tracks.values, home.position, home.elevation, now)
+    fun all(now: Long) = sightings(if (prefs.filtered) sky.tracks.values.filter { wanted(it.aircraft) } else sky.tracks.values, home.position, home.elevation, now)
+
+    private fun wanted(a: Aircraft): Boolean {
+        val airline = Types.isAirlineCallsign(a.callsign ?: "") && !a.military
+        return (a.altitudeFt ?: Int.MAX_VALUE) >= prefs.minAltitudeFt && when (prefs.traffic) {
+            Traffic.ALL -> true
+            Traffic.AIRLINES -> airline
+            Traffic.OTHER -> !airline
+            Traffic.MILITARY -> a.military
+        }
+    }
 }
 
 /** Remembers which aircraft is nearest, so it does not flicker between two at similar distances. */
@@ -96,7 +107,7 @@ fun airlineOf(a: Aircraft, r: Route?): String? {
 /** The summary used beside the radar, sky and map: the nearest aircraft in full. */
 @Composable
 fun NearestSummary(scene: Scene, s: Sighting?, modifier: Modifier = Modifier) {
-    val u = scene.prefs.units
+    val u = scene.prefs.measures
     Column(modifier) {
         if (s == null) {
             EmptySky(scene)
@@ -132,6 +143,7 @@ fun EmptySky(scene: Scene) {
         when {
             waiting && scene.sky.failing -> "Can’t reach the flight-data services. Trying again."
             waiting -> "Looking for aircraft near ${scene.home.name}."
+            scene.prefs.filtered -> "None of the aircraft you chose to show are within ${scene.prefs.rangeLabel}. Change that under Aircraft in the menu."
             else -> "Nothing within ${scene.prefs.rangeLabel} right now. Press up for a wider range."
         }, Type.body, Modifier.padding(top = 6.dp), Ink.dim, maxLines = 3,
     )
@@ -139,7 +151,7 @@ fun EmptySky(scene: Scene) {
 
 @Composable
 fun TrafficList(scene: Scene, list: List<Sighting>, modifier: Modifier = Modifier) {
-    val u = scene.prefs.units
+    val u = scene.prefs.measures
     Column(modifier, verticalArrangement = Arrangement.spacedBy(7.dp)) {
         for (s in list) Row(verticalAlignment = Alignment.CenterVertically) {
             Label(s.aircraft.label, Type.mono, Modifier.width(96.dp))

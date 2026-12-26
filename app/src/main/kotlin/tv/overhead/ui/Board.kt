@@ -19,7 +19,7 @@ private const val FLAPS = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 fun BoardScreen(scene: Scene) {
     val tick by rememberNow(5000) // a board that changes every second is tiring to read
     val list = remember(tick, scene.sky.source, scene.sky.updatedAt == null, scene.prefs, scene.home) { scene.near(tick) }.take(ROWS)
-    val u = scene.prefs.units
+    val u = scene.prefs.measures
     Column(Modifier.fillMaxSize().padding(horizontal = SafeX).padding(top = 70.dp)) {
         if (list.isEmpty()) {
             Spacer(Modifier.height(90.dp))

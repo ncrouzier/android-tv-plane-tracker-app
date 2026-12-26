@@ -33,6 +33,7 @@ fun skyColours(sun: Double): Pair<Color, Color> {
 fun rememberSky(scene: Scene): Pair<Color, Color> {
     val minute by rememberNow(60_000)
     return remember(scene.home, minute) { skyColours(Geo.sunElevation(scene.home.position, System.currentTimeMillis())) }
+        .let { (zenith, horizon) -> Ink.tinted(zenith) to Ink.tinted(horizon) }
 }
 
 /**
@@ -86,13 +87,13 @@ private fun Dome(scene: Scene, focus: String?, modifier: Modifier) {
             return Offset(c.x + u.x * r, c.y + u.y * r)
         }
         drawCircle(Brush.radialGradient(0f to zenith, 0.6f to lerp(zenith, horizon, 0.35f), 1f to horizon, center = c, radius = r), r, c)
-        val faint = Color.White.copy(alpha = 0.22f)
+        val faint = Ink.text.copy(alpha = 0.22f)
         drawCircle(faint, r / 3, c, style = Stroke(1.dp.toPx()))
         drawCircle(faint, r * 2 / 3, c, style = Stroke(1.dp.toPx()))
         drawCircle(Ink.dim, r, c, style = Stroke(1.5.dp.toPx()))
         drawLine(faint, c - Offset(6.dp.toPx(), 0f), c + Offset(6.dp.toPx(), 0f), 1.dp.toPx())
         drawLine(faint, c - Offset(0f, 6.dp.toPx()), c + Offset(0f, 6.dp.toPx()), 1.dp.toPx())
-        val ringText = Type.small.copy(color = Color.White.copy(alpha = 0.6f))
+        val ringText = Type.small.copy(color = Ink.text.copy(alpha = 0.6f))
         val shown = scene.near(now.value).filter { it.elevation > 0 }
         labels.begin(shown)
         labels.reserve(textAt(measurer, "60°", ringText, Offset(c.x, c.y - r / 3), anchorY = 0f))
@@ -107,7 +108,7 @@ private fun Dome(scene: Scene, focus: String?, modifier: Modifier) {
             val height = (s.aircraft.geometricAltFt ?: s.aircraft.altitudeFt ?: 0) * FT_TO_M - home.elevation
             val p = at(s.position, height)
             val pts = s.track.trail.map { at(it, height) } + p
-            for (i in 1 until pts.size) drawLine(Color.White.copy(alpha = 0.6f * i / pts.size), pts[i - 1], pts[i], 1.5.dp.toPx())
+            if (scene.prefs.trails) for (i in 1 until pts.size) drawLine(Ink.text.copy(alpha = 0.6f * i / pts.size), pts[i - 1], pts[i], 1.5.dp.toPx())
             // Point the nose where it will be shortly, as seen on the dome.
             val a = s.aircraft
             val heading = if (a.track == null) 0f else {
@@ -116,6 +117,6 @@ private fun Dome(scene: Scene, focus: String?, modifier: Modifier) {
             }
             Mark(s, p, heading, withLabel = s.aircraft.hex == focus || s.elevation > 6)
         }
-        aircraftWithLabels(marks, focus, measurer, labels, Rect(Offset.Zero, size), scene.prefs.units)
+        aircraftWithLabels(marks, focus, measurer, labels, Rect(Offset.Zero, size), scene.prefs)
     }
 }

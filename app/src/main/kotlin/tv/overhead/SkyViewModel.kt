@@ -60,13 +60,13 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
         launch { lookUpRoutes() }
         if (Updates.supported) launch { watchForUpdates() }
         settings.prefs
-            .map { Triple(it.demo, it.home, it.rangeMetres).takeIf { _ -> it.ready } }
+            .map { Triple(it.demo, it.home, it.rangeMetres to minOf(1.0, it.mapZoom)).takeIf { _ -> it.ready } }
             .distinctUntilChanged()
             .collectLatest { key ->
                 if (key == null) return@collectLatest
-                val (demo, home, range) = key
+                val (demo, home, area) = key
                 delay(400) // lets the range settle while a button is held
-                if (demo) runDemo(home) else runLive(home, range)
+                if (demo) runDemo(home) else runLive(home, area.first, area.second)
             }
     }
 
@@ -81,13 +81,13 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun runLive(home: Place, range: Double) {
+    private suspend fun runLive(home: Place, range: Double, zoom: Double) {
         if (_sky.value.source == SkyState.DEMO_SOURCE) _sky.value = SkyState()
         var failures = 0
         while (true) {
             try {
                 // The map is wider than the range circle, so fetch out to its corners.
-                val radius = (range * 2.1).coerceAtLeast(40_000.0)
+                val radius = (range * 2.1 / zoom).coerceAtLeast(40_000.0)
                 val r = withContext(Dispatchers.IO) { feeds.near(home.position, radius, SystemClock::elapsedRealtime) }
                 val now = SystemClock.elapsedRealtime()
                 val heard = r.aircraft.map { SeenLog.Heard(it.hex, it.callsign, Geo.distance(home.position, it.position) <= range) }

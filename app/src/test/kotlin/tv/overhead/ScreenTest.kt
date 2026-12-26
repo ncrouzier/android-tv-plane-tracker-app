@@ -140,6 +140,9 @@ class ScreenTest {
         }
         // Tiles are requested as the map is drawn, and here it is only drawn when photographed.
         repeat(12) { settle(100); shoot("live-map"); Thread.sleep(400) }
+        prefs = prefs.copy(zoomIndex = 5, mapStyle = MapStyle.COLOUR); repeat(8) { settle(100); shoot("live-map-zoom"); Thread.sleep(400) }
+        prefs = prefs.copy(zoomIndex = 1, mapStyle = MapStyle.DARK, theme = Theme.AMBER); repeat(2) { settle(100); shoot("live-map-amber") }
+        prefs = prefs.copy(theme = Theme.COCKPIT)
         for (m in listOf(Mode.RADAR, Mode.SPOTLIGHT, Mode.BOARD)) { prefs = prefs.copy(mode = m); settle(1500); settle(1500); shoot("live-" + m.name.lowercase()) }
     }
 
@@ -159,13 +162,59 @@ class ScreenTest {
         press(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_LEFT); assertEquals(Mode.BOARD, prefs.mode)
         press(KeyEvent.KEYCODE_DPAD_UP); assertEquals(3, prefs.rangeIndex)
         press(KeyEvent.KEYCODE_DPAD_CENTER); rule.onNodeWithText("Menu").assertExists()
-        press(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT); assertEquals(Units.METRIC, prefs.units)
-        press(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT); assertEquals(0, prefs.facing)
-        rule.onNodeWithText("Top of the radar").assertExists()
         shoot("menu")
+        openPage(Page.MAP); press(KeyEvent.KEYCODE_DPAD_RIGHT); assertEquals(1.5, prefs.mapZoom, 0.0); assertEquals(Mode.MAP, prefs.mode)
+        rule.onNodeWithText("Top of the radar").assertDoesNotExist()
+        repeat(5) { press(KeyEvent.KEYCODE_DPAD_DOWN) }; press(KeyEvent.KEYCODE_DPAD_RIGHT); assertEquals(0, prefs.facing)
+        rule.onNodeWithText("Top of the radar").assertIsDisplayed(); shoot("menu-map")
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }; settle()
+        rule.onNodeWithText("Menu").assertExists() // back goes up a page first
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }; settle()
         rule.onNodeWithText("Menu").assertDoesNotExist()
-        press(KeyEvent.KEYCODE_DPAD_RIGHT); assertEquals(Mode.RADAR, prefs.mode) // keys still reach the display
+        press(KeyEvent.KEYCODE_DPAD_RIGHT); assertEquals(Mode.SKY, prefs.mode) // keys still reach the display
+    }
+
+    private fun openPage(page: Page) {
+        repeat(12) { press(KeyEvent.KEYCODE_DPAD_UP) }
+        repeat(mainMenu(prefs, {}) {}.indexOfFirst { it.page == page }) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        rule.onNodeWithText("Back returns to the menu.").assertIsDisplayed()
+    }
+    private fun back() { rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }; settle() }
+
+    @Test fun everyMenuPageWorks() {
+        val right = KeyEvent.KEYCODE_DPAD_RIGHT; val down = KeyEvent.KEYCODE_DPAD_DOWN; val ok = KeyEvent.KEYCODE_DPAD_CENTER
+        start(Prefs(place = Place("London", "", LatLon(51.5, -0.12), 20.0), demo = true))
+        press(ok)
+        openPage(Page.COLOURS); press(right, down, right); assertEquals(Theme.CONTRAST, prefs.theme); assertTrue(prefs.dimAfterDark); shoot("menu-colours"); back()
+        openPage(Page.UNITS); press(right); assertEquals(prefs.with(Units.METRIC), prefs)
+        press(down, right); assertEquals("1,000 ft", prefs.measures.altitude(1000)); assertEquals("185 km/h", prefs.measures.speed(100.0))
+        rule.onNodeWithText("Your own mix").assertIsDisplayed(); shoot("menu-units"); back()
+        openPage(Page.AIRCRAFT); press(right, down, right); assertEquals(Traffic.AIRLINES, prefs.traffic); assertEquals(1000, prefs.minAltitudeFt); shoot("menu-aircraft"); back()
+        openPage(Page.ROTATION); press(right, down, down, right); assertEquals(Mode.entries.toSet() - Mode.MAP, prefs.rotateThrough); assertEquals(Mode.SKY, prefs.nextInRotation()); shoot("menu-rotation"); back()
+        openPage(Page.GENERAL); press(right, down, down, down); assertEquals(Clock.H12, prefs.clock); shoot("menu-general")
+        press(ok); assertEquals(Theme.CONTRAST, prefs.theme) // asks first
+        press(ok); assertEquals(Prefs(place = prefs.place, demo = true).with(Settings.defaultUnits()), prefs)
+    }
+
+    @Test fun themes() {
+        start(Prefs(demo = true))
+        for (t in Theme.entries) for (m in listOf(Mode.RADAR, Mode.SKY)) { prefs = prefs.copy(theme = t, mode = m); settle(5000); settle(1000); shoot("theme-${t.name.lowercase()}-${m.name.lowercase()}") }
+        prefs = prefs.copy(theme = Theme.RED, mode = Mode.SPOTLIGHT); settle(5000); shoot("theme-red-spotlight")
+    }
+
+    @Test fun mapOptions() {
+        start(Prefs(demo = true, mode = Mode.MAP, zoomIndex = 3, labelSize = 2, mapStyle = MapStyle.NONE, trails = false)); settle(5000); shoot("map-zoomed")
+        prefs = prefs.copy(zoomIndex = 0, labelSize = 0, labels = LabelStyle.NAME, mapDetails = false); settle(); shoot("map-wide")
+        rule.onNodeWithText("Nearest").assertDoesNotExist()
+    }
+
+    @Test fun filtersAircraft() {
+        fun shown(p: Prefs) = Scene(demoSky(), p).all(SystemClock.elapsedRealtime()).map { it.aircraft.label }.toSet()
+        val all = shown(Prefs(demo = true)); val airlines = shown(Prefs(demo = true, traffic = Traffic.AIRLINES)); val other = shown(Prefs(demo = true, traffic = Traffic.OTHER))
+        assertTrue("BAW178" in airlines && "GHEMS" !in airlines); assertTrue("GHEMS" in other)
+        assertEquals(all, airlines + other); assertTrue(airlines.intersect(other).isEmpty())
+        assertTrue("GBOXT" !in shown(Prefs(demo = true, minAltitudeFt = 5_000)))
     }
 
     @Test fun updateIsOfferedAndInstalledFromTheMenu() {

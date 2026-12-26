@@ -11,7 +11,7 @@ enum class Mode(val title: String) { RADAR("Radar"), MAP("Map"), SKY("Sky"), SPO
 
 enum class Units(val title: String, val unit: String, val metres: Double, val ranges: List<Int>) {
     AVIATION("Feet, knots, nautical miles", "nm", 1852.0, listOf(5, 10, 25, 50, 100)),
-    METRIC("Metres, km/h, kilometres", "km", 1000.0, listOf(10, 20, 50, 100, 200)),
+    METRIC("Meters, km/h, kilometers", "km", 1000.0, listOf(10, 20, 50, 100, 200)),
     IMPERIAL("Feet, mph, miles", "mi", 1609.344, listOf(5, 10, 25, 50, 100));
 
     fun distance(m: Double): String {
@@ -35,6 +35,25 @@ enum class Units(val title: String, val unit: String, val metres: Double, val ra
     private fun group(n: Int) = String.format(Locale.US, "%,d", n)
 }
 
+/** The three kinds of figure can each have their own units. */
+class Measures(private val distance: Units, private val altitude: Units, private val speed: Units) {
+    fun distance(m: Double) = distance.distance(m)
+    fun altitude(ft: Int?) = altitude.altitude(ft)
+    fun speed(kt: Double?) = speed.speed(kt)
+}
+
+enum class Theme(val title: String) {
+    COCKPIT("Cockpit"), CONTRAST("High contrast"), BLUE("Blueprint"), AMBER("Amber"), GREEN("Radar green"), RED("Night red")
+}
+
+enum class MapStyle(val title: String) { DARK("Dark"), COLOUR("Color"), NONE("No map, aircraft only") }
+
+enum class LabelStyle(val title: String) { FULL("Flight and altitude"), NAME("Flight only"), NONE("Highlighted aircraft only") }
+
+enum class Traffic(val title: String) { ALL("Everything"), AIRLINES("Airlines only"), OTHER("Everything except airlines"), MILITARY("Military only") }
+
+enum class Clock(val title: String) { AUTO("Same as this TV"), H12("12-hour"), H24("24-hour") }
+
 data class Prefs(
     val mode: Mode = Mode.RADAR,
     val place: Place? = null,
@@ -45,12 +64,51 @@ data class Prefs(
     val facing: Int? = null,
     val radarFacingUp: Boolean = false,
     val rotateMinutes: Int = 0,
+    val rotateThrough: Set<Mode> = Mode.entries.toSet(),
+    val altitudeUnits: Units = units,
+    val speedUnits: Units = units,
+    val theme: Theme = Theme.COCKPIT,
+    val dimAfterDark: Boolean = false,
+    val clock: Clock = Clock.AUTO,
+    val zoomIndex: Int = 1,
+    val mapStyle: MapStyle = MapStyle.DARK,
+    val mapDetails: Boolean = true,
+    val sweep: Boolean = true,
+    val airports: Boolean = true,
+    val trails: Boolean = true,
+    val labels: LabelStyle = LabelStyle.FULL,
+    val labelSize: Int = 0,
+    val traffic: Traffic = Traffic.ALL,
+    val minAltitudeFt: Int = 0,
 ) {
+    val measures get() = Measures(units, altitudeUnits, speedUnits)
+    /** The ready-made set that these units match, or null for a mixture. */
+    val unitSet get() = units.takeIf { it == speedUnits && (it == Units.METRIC) == (altitudeUnits == Units.METRIC) }
+    /** How much closer the map is than one that just fits the range. */
+    val mapZoom get() = ZOOMS[zoomIndex]
+    val labelScale get() = LABEL_SCALES[labelSize]
+    val filtered get() = traffic != Traffic.ALL || minAltitudeFt > 0
+
+    fun with(set: Units) = copy(units = set, altitudeUnits = set, speedUnits = set)
+
+    /** The display to change to by itself, or null to stay. */
+    fun nextInRotation(): Mode? = (1 until Mode.entries.size)
+        .map { Mode.entries[(mode.ordinal + it) % Mode.entries.size] }.firstOrNull { it in rotateThrough }
+
+    /** Back to how the app came, without forgetting where the TV is. */
+    fun reset(units: Units) = Prefs(mode = mode, place = place, demo = demo).with(units)
+
     val home: Place get() = place ?: Demo.PLACE
     val ready get() = place != null || demo
     val rangeMetres get() = units.ranges[rangeIndex] * units.metres
     val rangeLabel get() = "${units.ranges[rangeIndex]} ${units.unit}"
     val radarUp get() = if (radarFacingUp) (facing ?: 0) else 0
+
+    companion object {
+        val ZOOMS = listOf(0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 8.0)
+        val LABEL_SCALES = listOf(1f, 1.3f, 1.6f)
+        val MIN_ALTITUDES = listOf(0, 1_000, 5_000, 10_000, 20_000)
+    }
 }
 
 class Settings(private val store: SharedPreferences) {
@@ -68,6 +126,22 @@ class Settings(private val store: SharedPreferences) {
             putInt("facing", p.facing ?: -1)
             putBoolean("facingUp", p.radarFacingUp)
             putInt("rotate", p.rotateMinutes)
+            putString("rotateThrough", p.rotateThrough.joinToString(",") { it.name })
+            putString("altitudeUnits", p.altitudeUnits.name)
+            putString("speedUnits", p.speedUnits.name)
+            putString("theme", p.theme.name)
+            putBoolean("dim", p.dimAfterDark)
+            putString("clock", p.clock.name)
+            putInt("zoom", p.zoomIndex)
+            putString("mapStyle", p.mapStyle.name)
+            putBoolean("mapDetails", p.mapDetails)
+            putBoolean("sweep", p.sweep)
+            putBoolean("airports", p.airports)
+            putBoolean("trails", p.trails)
+            putString("labels", p.labels.name)
+            putInt("labelSize", p.labelSize)
+            putString("traffic", p.traffic.name)
+            putInt("minAltitude", p.minAltitudeFt)
             p.place?.let {
                 putString("place", it.name)
                 putString("placeDetail", it.detail)
@@ -82,9 +156,26 @@ class Settings(private val store: SharedPreferences) {
         val d = Prefs()
         val lat = store.getString("lat", null)?.toDoubleOrNull()
         val lon = store.getString("lon", null)?.toDoubleOrNull()
+        val units = named("units", defaultUnits())
         return Prefs(
-            mode = Mode.entries.find { it.name == store.getString("mode", null) } ?: d.mode,
-            units = Units.entries.find { it.name == store.getString("units", null) } ?: defaultUnits(),
+            mode = named("mode", d.mode),
+            units = units,
+            altitudeUnits = named("altitudeUnits", units),
+            speedUnits = named("speedUnits", units),
+            rotateThrough = store.getString("rotateThrough", null)?.split(',')?.mapNotNull { n -> Mode.entries.find { it.name == n } }?.toSet() ?: d.rotateThrough,
+            theme = named("theme", d.theme),
+            dimAfterDark = store.getBoolean("dim", d.dimAfterDark),
+            clock = named("clock", d.clock),
+            zoomIndex = store.getInt("zoom", d.zoomIndex).coerceIn(Prefs.ZOOMS.indices),
+            mapStyle = named("mapStyle", d.mapStyle),
+            mapDetails = store.getBoolean("mapDetails", d.mapDetails),
+            sweep = store.getBoolean("sweep", d.sweep),
+            airports = store.getBoolean("airports", d.airports),
+            trails = store.getBoolean("trails", d.trails),
+            labels = named("labels", d.labels),
+            labelSize = store.getInt("labelSize", d.labelSize).coerceIn(Prefs.LABEL_SCALES.indices),
+            traffic = named("traffic", d.traffic),
+            minAltitudeFt = store.getInt("minAltitude", d.minAltitudeFt),
             demo = store.getBoolean("demo", false),
             rangeIndex = store.getInt("range", d.rangeIndex).coerceIn(0, 4),
             facing = store.getInt("facing", -1).takeIf { it in 0..359 },
@@ -99,8 +190,14 @@ class Settings(private val store: SharedPreferences) {
         )
     }
 
-    private fun defaultUnits() = when (Locale.getDefault().country) {
-        "US", "GB", "LR", "MM" -> Units.IMPERIAL
-        else -> Units.METRIC
+    private inline fun <reified T : Enum<T>> named(key: String, otherwise: T): T =
+        store.getString(key, null)?.let { n -> enumValues<T>().find { it.name == n } } ?: otherwise
+
+    companion object {
+        /** What people in this TV's country are used to. */
+        fun defaultUnits() = when (Locale.getDefault().country) {
+            "US", "GB", "LR", "MM" -> Units.IMPERIAL
+            else -> Units.METRIC
+        }
     }
 }

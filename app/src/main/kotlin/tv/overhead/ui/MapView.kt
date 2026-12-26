@@ -22,6 +22,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import tv.overhead.data.Http
+import tv.overhead.data.MapStyle
 import tv.overhead.model.*
 import kotlin.math.*
 
@@ -62,13 +63,16 @@ class Tiles(private val scope: CoroutineScope, private val fetch: (TileKey) -> B
     }
 }
 
-/** Turns OpenStreetMap's daylight colours into a dim blue-grey that suits a dark room. */
-private val nightMap = ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
-    -0.20f, -0.46f, -0.08f, 0f, 200f,
-    -0.20f, -0.48f, -0.08f, 0f, 212f,
-    -0.20f, -0.48f, -0.08f, 0f, 224f,
-    0f, 0f, 0f, 1f, 0f,
-)))
+/** Turns OpenStreetMap's daylight colours into a dim shade of the theme that suits a dark room, or only dims them. */
+private fun mapFilter(style: MapStyle, tint: Color?): ColorFilter {
+    if (style == MapStyle.COLOUR) return ColorFilter.colorMatrix(ColorMatrix().apply { setToScale(0.72f, 0.72f, 0.72f, 1f) })
+    val t = tint ?: Color.White
+    fun row(r: Float, g: Float, b: Float, base: Float, k: Float) = floatArrayOf(r * k, g * k, b * k, 0f, base * k)
+    return ColorFilter.colorMatrix(ColorMatrix(
+        row(-0.20f, -0.46f, -0.08f, 200f, t.red) + row(-0.20f, -0.48f, -0.08f, 212f, t.green) +
+            row(-0.20f, -0.48f, -0.08f, 224f, t.blue) + floatArrayOf(0f, 0f, 0f, 1f, 0f),
+    ))
+}
 
 @Composable
 fun MapScreen(scene: Scene, fetch: (TileKey) -> ByteArray = { Http.get("https://tile.openstreetmap.org/${it.z}/${it.x}/${it.y}.png") }) {
@@ -86,11 +90,12 @@ fun MapScreen(scene: Scene, fetch: (TileKey) -> ByteArray = { Http.get("https://
 
     Box(Modifier.fillMaxSize()) {
         // The map only redraws when a tile arrives, not on every frame.
-        fun worldPx(height: Float) = Mercator.worldMetres(home.lat) / prefs.rangeMetres * height * 0.46
-        Canvas(Modifier.fillMaxSize()) {
+        fun worldPx(height: Float) = Mercator.worldMetres(home.lat) / prefs.rangeMetres * height * 0.46 * prefs.mapZoom
+        val filter = remember(prefs.mapStyle, Ink.tint) { mapFilter(prefs.mapStyle, Ink.tint) }
+        if (prefs.mapStyle != MapStyle.NONE) Canvas(Modifier.fillMaxSize()) {
             tiles.version
             val world = worldPx(size.height)
-            val z = floor(log2(world / 256) - 0.35).toInt().coerceIn(2, 16)
+            val z = floor(log2(world / 256) - 0.35).toInt().coerceIn(2, 18)
             val n = 1 shl z
             val tile = world / n
             val left = Mercator.x(home.lon) * world - size.width / 2
@@ -101,7 +106,7 @@ fun MapScreen(scene: Scene, fetch: (TileKey) -> ByteArray = { Http.get("https://
                     val image = tiles.get(TileKey(z, Math.floorMod(tx, n), ty)) ?: continue
                     val x0 = (tx * tile - left).roundToInt(); val x1 = ((tx + 1) * tile - left).roundToInt()
                     val y0 = (ty * tile - top).roundToInt(); val y1 = ((ty + 1) * tile - top).roundToInt()
-                    drawImage(image, dstOffset = IntOffset(x0, y0), dstSize = IntSize(x1 - x0, y1 - y0), colorFilter = nightMap)
+                    drawImage(image, dstOffset = IntOffset(x0, y0), dstSize = IntSize(x1 - x0, y1 - y0), colorFilter = filter)
                 }
             }
         }
@@ -112,7 +117,7 @@ fun MapScreen(scene: Scene, fetch: (TileKey) -> ByteArray = { Http.get("https://
                 dx -= Math.round(dx) // across the date line
                 return center + Offset((dx * world).toFloat(), ((Mercator.y(p.lat) - Mercator.y(home.lat)) * world).toFloat())
             }
-            val r = size.height * 0.46f
+            val r = size.height * 0.46f * prefs.mapZoom.toFloat()
             drawCircle(Ink.dim.copy(alpha = 0.6f), r, center, style = Stroke(1.dp.toPx()))
             drawCircle(Ink.dim.copy(alpha = 0.4f), r / 2, center, style = Stroke(1.dp.toPx()))
             val rangeText = textAt(measurer, prefs.rangeLabel, Type.small.copy(color = Ink.text), center + Offset(0f, r - 2.dp.toPx()), anchorY = 1f)
@@ -121,7 +126,7 @@ fun MapScreen(scene: Scene, fetch: (TileKey) -> ByteArray = { Http.get("https://
 
             val shown = scene.all(now.value)
             labels.begin(shown)
-            labels.reserve(Rect(0f, size.height - 235.dp.toPx(), 390.dp.toPx(), size.height)) // the summary panel
+            if (prefs.mapDetails) labels.reserve(Rect(0f, size.height - 235.dp.toPx(), 390.dp.toPx(), size.height)) // the summary panel
             val bounds = Rect(Offset(SafeX.toPx() / 2, 56.dp.toPx()), Offset(size.width - SafeX.toPx() / 2, size.height - 30.dp.toPx()))
             labels.reserve(Rect(center, 8.dp.toPx()))
             labels.reserve(rangeText)
@@ -131,17 +136,17 @@ fun MapScreen(scene: Scene, fetch: (TileKey) -> ByteArray = { Http.get("https://
                 val focused = s.aircraft.hex == focus?.aircraft?.hex
                 val color = if (focused) Ink.magenta else Ink.altitude(s.aircraft.altitudeFt)
                 val pts = s.track.trail.map(::at) + p
-                for (i in 1 until pts.size) drawLine(color.copy(alpha = 0.7f * i / pts.size), pts[i - 1], pts[i], 2.dp.toPx())
+                if (prefs.trails) for (i in 1 until pts.size) drawLine(color.copy(alpha = 0.7f * i / pts.size), pts[i - 1], pts[i], 2.dp.toPx())
                 Mark(s, p, (s.aircraft.track ?: 0.0).toFloat(), withLabel = bounds.contains(p))
             }
-            aircraftWithLabels(marks, focus?.aircraft?.hex, measurer, labels, bounds, prefs.units, backdrop = true)
+            aircraftWithLabels(marks, focus?.aircraft?.hex, measurer, labels, bounds, prefs, backdrop = true)
         }
-        NearestSummary(
+        if (prefs.mapDetails) NearestSummary(
             scene, focus,
             Modifier.align(Alignment.BottomStart).padding(start = SafeX - 16.dp, bottom = SafeY).width(330.dp)
                 .background(Ink.black.copy(alpha = 0.82f), RoundedCornerShape(6.dp)).padding(horizontal = 16.dp, vertical = 12.dp),
         )
-        Label(
+        if (prefs.mapStyle != MapStyle.NONE) Label(
             "© OpenStreetMap contributors", Type.small,
             Modifier.align(Alignment.BottomEnd).padding(end = SafeX - 16.dp, bottom = SafeY)
                 .background(Ink.black.copy(alpha = 0.7f)).padding(horizontal = 6.dp, vertical = 2.dp),

@@ -57,7 +57,7 @@ private fun Scope(scene: Scene, focus: String?, modifier: Modifier) {
     val prefs = scene.prefs
     val context = LocalContext.current
     val home = scene.home.position
-    val airports = remember(home, prefs.rangeMetres) { Airports.near(context, home, prefs.rangeMetres) }
+    val airports = remember(home, prefs.rangeMetres, prefs.airports) { if (!prefs.airports) emptyList() else Airports.near(context, home, prefs.rangeMetres) }
     Canvas(modifier) {
         val t = now.value
         val c = center
@@ -72,7 +72,7 @@ private fun Scope(scene: Scene, focus: String?, modifier: Modifier) {
 
         drawCircle(Ink.panel, r, c)
         val sweep = (t % SWEEP_MS) * 360f / SWEEP_MS
-        rotate(sweep - 90, c) {
+        if (prefs.sweep) rotate(sweep - 90, c) {
             drawCircle(Brush.sweepGradient(0f to Color.Transparent, 0.78f to Color.Transparent, 1f to Ink.green.copy(alpha = 0.20f), center = c), r, c)
         }
         val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 6.dp.toPx()))
@@ -104,7 +104,7 @@ private fun Scope(scene: Scene, focus: String?, modifier: Modifier) {
         drawCircle(Ink.text, 3.dp.toPx(), c)
         drawCircle(Ink.text, 7.dp.toPx(), c, style = Stroke(1.dp.toPx()))
 
-        for (s in shown) {
+        if (prefs.trails) for (s in shown) {
             val pts = s.track.trail.map(::at) + at(s.bearing, s.distance)
             val color = if (s.aircraft.hex == focus) Ink.magenta else Ink.altitude(s.aircraft.altitudeFt)
             for (i in 1 until pts.size) if (inside(pts[i - 1], c, r)) {
@@ -114,10 +114,10 @@ private fun Scope(scene: Scene, focus: String?, modifier: Modifier) {
         val marks = shown.map { s ->
             // Brighten as the sweep passes, then fade a little until it comes round again.
             val behind = Geo.norm360(sweep - (s.bearing - up)) / 360
-            val alpha = if (s.aircraft.hex == focus) 1f else (1 - 0.4 * behind).toFloat()
+            val alpha = if (s.aircraft.hex == focus || !prefs.sweep) 1f else (1 - 0.4 * behind).toFloat()
             Mark(s, at(s.bearing, s.distance), ((s.aircraft.track ?: 0.0) - up).toFloat(), alpha)
         }
-        aircraftWithLabels(marks, focus, measurer, labels, Rect(Offset.Zero, size), prefs.units)
+        aircraftWithLabels(marks, focus, measurer, labels, Rect(Offset.Zero, size), prefs)
         // Airport names give way to aircraft.
         if (airports.size <= 14) for (a in airports) {
             val p = at(a.position) + Offset(0f, 5.dp.toPx())
