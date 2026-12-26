@@ -27,8 +27,21 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: gradle
+      # The Android versions that the tests run on. They are large and come from Maven Central, which sometimes fails.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('app/build.gradle.kts') }}
+          restore-keys: robolectric-
       - name: Test
-        run: ./gradlew :app:testDebugUnitTest
+        run: |
+          # Tries again only if that download failed, never because a test did.
+          for wait in 20 60 0; do
+            ./gradlew :app:testDebugUnitTest && exit 0
+            grep -rqs MavenArtifactFetcher app/build/test-results || exit 1
+            sleep $wait
+          done
+          exit 1
       - name: Build
         id: build
         env:
