@@ -25,7 +25,19 @@ data class SkyState(
     val failing: Boolean = false,
     /** How many separate flights each aircraft has made past this TV. */
     val seen: Map<String, Int> = emptyMap(),
+    /** The flight so far of the selected aircraft. */
+    val history: History? = null,
+    /** The selected aircraft, if it was last heard on the ground. */
+    val landed: String? = null,
 ) {
+    /** Keeps the record of [hex], and of nothing else, up to date. */
+    fun recording(hex: String?, now: Long, wall: Long): SkyState {
+        if (hex == null) return if (history == null && landed == null) this else copy(history = null, landed = null)
+        val h = history?.takeIf { it.hex == hex } ?: History(hex)
+        val a = tracks[hex]?.aircraft
+        return copy(history = if (a == null) h else h + Fix(a.position, a.altitudeFt, wall - (now - a.positionAt)), landed = landed.takeIf { it == hex })
+    }
+
     /** False while the route is still to be looked up. */
     fun routeSettled(a: Aircraft) = a.callsign in routes || !Types.isAirlineCallsign(a.callsign ?: "")
 
@@ -42,6 +54,13 @@ sealed interface SearchState {
     data object Busy : SearchState
     data class Message(val text: String) : SearchState
     data class Found(val places: List<Place>) : SearchState
+}
+
+sealed interface FindState {
+    data object Idle : FindState
+    data object Busy : FindState
+    data class Message(val text: String) : FindState
+    data class Found(val aircraft: List<Aircraft>) : FindState
 }
 
 /** The aircraft picked with the remote, and whether the map stays centred on it. */
@@ -61,11 +80,16 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
     val search: StateFlow<SearchState> = _search
     private val watch = MutableStateFlow<Watch?>(null)
     private var searchJob: Job? = null
+    private val _find = MutableStateFlow<FindState>(FindState.Idle)
+    val find: StateFlow<FindState> = _find
+    private var findJob: Job? = null
+    private val pasts = HashMap<String, Pair<Long, List<Fix>>>()
     private var updatesCheckedAt: Long? = null
 
     /** Keeps the sky up to date until cancelled. Runs only while the app is on screen. */
     suspend fun run() = coroutineScope {
         launch { lookUpRoutes() }
+        launch { watch.map { it?.hex }.distinctUntilChanged().collectLatest { if (it != null) loadPast(it) } }
         if (Updates.supported) launch { watchForUpdates() }
         settings.prefs
             .map { Triple(it.demo, it.home, it.rangeMetres to minOf(1.0, it.mapZoom)).takeIf { _ -> it.ready } }
@@ -83,7 +107,8 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
             val now = SystemClock.elapsedRealtime()
             _sky.update {
                 val old = if (it.source == SkyState.DEMO_SOURCE) it.tracks else emptyMap()
-                SkyState(Track.merge(old, Demo.aircraft(home.position, now), now), Demo.routes, SkyState.DEMO_SOURCE, now)
+                val keep = watch.value?.hex
+                SkyState(Track.merge(old, Demo.aircraft(home.position, now), now, keep), Demo.routes, SkyState.DEMO_SOURCE, now, history = it.history).recording(keep, now, System.currentTimeMillis())
             }
             delay(5_000)
         }
@@ -97,18 +122,24 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
                 // The map is wider than the range circle, so fetch out to its corners.
                 val radius = (range * 2.1 / zoom).coerceAtLeast(40_000.0)
                 val r = withContext(Dispatchers.IO) { feeds.near(home.position, radius, SystemClock::elapsedRealtime) }
-                val also = chaseAround(home, radius, (range / zoom).coerceAtLeast(20_000.0))
+                val around = chaseAround(home, radius, (range / zoom).coerceAtLeast(20_000.0))
+                val kept = watch.value?.hex
+                // Not heard in either circle: ask for it by name, wherever it is.
+                val alone = if (kept == null || (r.aircraft + around).any { it.hex == kept }) null else findKept(kept)
+                val also = around + alone?.aircraft.orEmpty()
                 val now = SystemClock.elapsedRealtime()
                 val heard = r.aircraft.map { SeenLog.Heard(it.hex, it.callsign, Geo.distance(home.position, it.position) <= range) }
                 val seen = withContext(Dispatchers.IO) { runCatching { seenLog.record(heard, r.grounded, System.currentTimeMillis()) }.getOrDefault(emptyMap()) }
-                _sky.update { it.copy(tracks = Track.merge(it.tracks, (r.aircraft + also).sortedBy(Aircraft::positionAt).associateBy(Aircraft::hex).values.toList(), now), seen = it.seen.filterKeys(it.tracks::containsKey) + seen, source = r.source, updatedAt = now, failing = false) }
+                _sky.update { it.copy(tracks = Track.merge(it.tracks, (r.aircraft + also).sortedBy(Aircraft::positionAt).associateBy(Aircraft::hex).values.toList(), now, watch.value?.hex), seen = it.seen.filterKeys(it.tracks::containsKey) + seen, source = r.source, updatedAt = now, failing = false,
+                    landed = if (kept != null && (kept in r.grounded || alone?.grounded?.contains(kept) == true)) kept else null)
+                    .recording(watch.value?.hex, now, System.currentTimeMillis()) }
                 failures = 0
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 failures++
                 val now = SystemClock.elapsedRealtime()
-                _sky.update { it.copy(tracks = Track.merge(it.tracks, emptyList(), now), failing = true) }
+                _sky.update { it.copy(tracks = Track.merge(it.tracks, emptyList(), now, watch.value?.hex), failing = true) }
             }
             // These services are run by volunteers: poll gently, and back off when something is wrong.
             delay(if (failures == 0) 8_000L else minOf(10_000L * failures, 60_000L))
@@ -119,11 +150,84 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun chaseAround(home: Place, fetched: Double, view: Double): List<Aircraft> {
         val track = watch.value?.takeIf { it.follow }?.let { _sky.value.tracks[it.hex] }
         val there = chase(home.position, fetched, view, track?.positionAt(SystemClock.elapsedRealtime())) ?: return emptyList()
-        delay(1_100) // these services allow one request a second
         return withContext(Dispatchers.IO) { runCatching { feeds.near(there, view * 2.1, SystemClock::elapsedRealtime).aircraft }.getOrDefault(emptyList()) }
     }
 
-    fun watch(w: Watch?) { watch.value = w }
+    private suspend fun findKept(hex: String): Feeds.Result? =
+        withContext(Dispatchers.IO) { runCatching { feeds.find(Feeds.By.HEX, hex, SystemClock::elapsedRealtime) }.getOrNull() }
+
+    fun watch(w: Watch?) {
+        if (watch.value?.hex != w?.hex) _sky.update { it.recording(w?.hex, SystemClock.elapsedRealtime(), System.currentTimeMillis()) }
+        watch.value = w
+    }
+
+    /** Fetches where [hex] has been, once it has stayed selected for a moment. */
+    private suspend fun loadPast(hex: String) {
+        fun show(past: List<Fix>) = _sky.update { s -> s.history?.takeIf { it.hex == hex }?.let { s.copy(history = it.after(past)) } ?: s }
+        val now = SystemClock.elapsedRealtime()
+        if (_sky.value.source == SkyState.DEMO_SOURCE) {
+            _sky.value.tracks[hex]?.let { t -> show(Demo.past(t.aircraft, System.currentTimeMillis() - (now - t.aircraft.positionAt))) }
+            return
+        }
+        pasts[hex]?.takeIf { now - it.first < 300_000 }?.let { show(it.second); return }
+        delay(1_200)
+        while (true) {
+            try {
+                val past = withContext(Dispatchers.IO) { Traces.flight(hex) }
+                if (pasts.size > 12) pasts.clear()
+                pasts[hex] = SystemClock.elapsedRealtime() to past
+                show(past)
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                show(emptyList())
+                delay(180_000)
+            }
+        }
+    }
+
+    /** Looks among the aircraft on screen, then asks the feeds about the whole world. */
+    fun findFlight(query: String) {
+        findJob?.cancel()
+        val q = Flights.tidy(query)
+        if (q.isEmpty()) { _find.value = FindState.Idle; return }
+        val plain = q.replace("-", "")
+        fun String?.has() = this != null && plain in replace("-", "").uppercase()
+        val here = _sky.value.let { s -> s.tracks.values.map { it.aircraft }.filter { it.callsign.has() || it.registration.has() || s.routes[it.callsign]?.flightNumber.has() } }
+        if (here.isNotEmpty()) { _find.value = FindState.Found(here.sortedBy { it.label.length }.take(6)); return }
+        if (settings.prefs.value.demo) { _find.value = FindState.Message("Only the demo traffic can be searched now. Turn demo traffic off to search real flights."); return }
+        _find.value = FindState.Busy
+        findJob = viewModelScope.launch {
+            _find.value = try {
+                withContext(Dispatchers.IO) {
+                    var onGround = false
+                    for ((by, value) in Flights.asks(q, Flights::operators)) {
+                        val r = feeds.find(by, value, SystemClock::elapsedRealtime)
+                        if (r.aircraft.isNotEmpty()) return@withContext FindState.Found(r.aircraft.take(6))
+                        onGround = onGround || r.grounded.isNotEmpty()
+                        ensureActive()
+                    }
+                    FindState.Message(
+                        if (onGround) "$q is on the ground at the moment."
+                        else "$q was not found. It may not be in the air, or no receiver can hear it. Some flights also use a different code on the radio from the one on the ticket: the registration, if you know it, always works.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                FindState.Message("Couldn’t reach the flight-data services. Try again in a minute.")
+            }
+        }
+    }
+
+    /** Starts watching an aircraft that a search found, which may be far outside the usual circle. */
+    fun adopt(a: Aircraft) {
+        _find.value = FindState.Idle
+        val now = SystemClock.elapsedRealtime()
+        _sky.update { it.copy(tracks = Track.merge(it.tracks, if (a.hex in it.tracks) emptyList() else listOf(a), now, a.hex)) }
+        watch(Watch(a.hex, true))
+    }
 
     private suspend fun lookUpRoutes() {
         while (true) {
@@ -131,15 +235,16 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
             val home = settings.prefs.value.home
             val next = if (s.source == null || s.source == SkyState.DEMO_SOURCE) null else
                 sightings(s.tracks.values, home.position, home.elevation, SystemClock.elapsedRealtime())
-                    .let { all -> all.filter { it.aircraft.hex == watch.value?.hex } + all.take(12) }.mapNotNull { it.aircraft.callsign }
-                    .firstOrNull { Types.isAirlineCallsign(it) && it !in s.routes }
+                    .let { all -> all.filter { it.aircraft.hex == watch.value?.hex } + all.take(60) }
+                    .firstOrNull { Types.isAirlineCallsign(it.aircraft.callsign ?: "") && it.aircraft.callsign !in s.routes }
             if (next == null) {
                 delay(2_000)
                 continue
             }
             try {
-                val route = withContext(Dispatchers.IO) { Routes.find(next) }
-                _sky.update { if (it.source == SkyState.DEMO_SOURCE) it else it.copy(routes = trim(it.routes) + (next to route)) }
+                val call = next.aircraft.callsign!!
+                val route = withContext(Dispatchers.IO) { Routes.find(call, next.position, next.aircraft.track) }
+                _sky.update { if (it.source == SkyState.DEMO_SOURCE) it else it.copy(routes = trim(it.routes) + (call to route)) }
                 delay(500)
             } catch (e: CancellationException) {
                 throw e

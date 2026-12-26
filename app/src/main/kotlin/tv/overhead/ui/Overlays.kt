@@ -26,8 +26,11 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import tv.overhead.BuildConfig
+import tv.overhead.FindState
 import tv.overhead.SearchState
 import tv.overhead.data.*
+import tv.overhead.model.Aircraft
+import tv.overhead.model.Types
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -117,7 +120,11 @@ fun Menu(page: Page, items: List<MenuItem>, selected: Int, modifier: Modifier = 
             }
         }
         Spacer(Modifier.weight(1f))
-        Label(if (page != Page.MAIN) "Back returns to the menu." else "Flight data: adsb.lol, adsb.fi. Routes: adsbdb. Place search: Open-Meteo. Photos: airport-data.com. Drawings: Plane Watch, adapted, CC BY-NC-SA 4.0.", Type.small, Modifier.padding(start = 12.dp, bottom = SafeY), maxLines = 3)
+        if (page == Page.GENERAL) Label(
+            "Flight data: adsb.fi and adsb.lol (ODbL). Routes: adsbdb, Virtual Radar Server. Place search: Open-Meteo. Map: OpenStreetMap. Photos: airport-data.com. Drawings: Plane Watch, adapted, CC BY-NC-SA 4.0.",
+            Type.small, Modifier.padding(start = 12.dp, bottom = 10.dp), maxLines = 5,
+        )
+        if (page != Page.MAIN) Label("Back returns to the menu.", Type.small, Modifier.padding(start = 12.dp, bottom = SafeY))
     }
 }
 
@@ -138,10 +145,10 @@ fun Setup(
             Label("Where is this TV?", Type.title.copy(fontSize = Type.title.fontSize * 1.2f))
             Label("Overhead shows the aircraft flying above it.", Type.body, Modifier.padding(bottom = 12.dp), Ink.dim, maxLines = 2)
             Choice("Use this device’s location", null, Modifier.focusRequester(first), onDevice)
-            SearchField(query, { query = it }) { keyboard?.hide(); onSearch(query) }
+            SearchField(query, "Town, postcode, or coordinates", { query = it }) { keyboard?.hide(); onSearch(query) }
             Choice("Try it with demo traffic", null, Modifier, onDemo)
             Spacer(Modifier.weight(1f))
-            Label("Your position is rounded to about 1 km before it is sent to the flight-data services. Nothing else leaves this device except place searches, map requests, photo look-ups and update checks.", Type.small, maxLines = 3)
+            Label("Your position is rounded to about 1 km before it is sent to the flight-data services. Nothing else leaves this device except place and flight searches, map requests, look-ups of aircraft and update checks.", Type.small, maxLines = 3)
         }
         Column(Modifier.weight(1f).padding(top = 92.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when (state) {
@@ -150,6 +157,36 @@ fun Setup(
                 is SearchState.Message -> Label(state.text, Type.body, color = Ink.amber, maxLines = 4)
                 is SearchState.Found -> state.places.forEachIndexed { i, p ->
                     Choice(p.name, p.detail, if (i == 0) Modifier.focusRequester(results) else Modifier) { onPick(p) }
+                }
+            }
+        }
+    }
+}
+
+/** Finds one aircraft by name, wherever in the world it is. */
+@Composable
+fun FindFlight(state: FindState, onFind: (String) -> Unit, onPick: (Aircraft) -> Unit, modifier: Modifier = Modifier) {
+    var query by remember { mutableStateOf("") }
+    val first = remember { FocusRequester() }
+    val results = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) { first.requestFocus() }
+    LaunchedEffect(state) { if (state is FindState.Found) results.requestFocus() }
+    Row(modifier.fillMaxSize().background(Ink.black).padding(horizontal = SafeX, vertical = 48.dp), horizontalArrangement = Arrangement.spacedBy(44.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Label("Find a flight", Type.title.copy(fontSize = Type.title.fontSize * 1.2f))
+            Label("The map goes to it and follows it, wherever in the world it is.", Type.body, Modifier.padding(bottom = 12.dp), Ink.dim, maxLines = 2)
+            Box(Modifier.focusRequester(first)) { SearchField(query, "Flight or registration", { query = it }) { keyboard?.hide(); onFind(query) } }
+            Choice("Search", null, Modifier) { onFind(query) }
+            Label("For example BA178, BAW178 or G-VIIH.", Type.small, Modifier.padding(top = 4.dp))
+        }
+        Column(Modifier.weight(1f).padding(top = 92.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            when (state) {
+                FindState.Idle -> {}
+                FindState.Busy -> Label("Searching…", Type.body, color = Ink.dim)
+                is FindState.Message -> Label(state.text, Type.body, color = Ink.amber, maxLines = 7)
+                is FindState.Found -> state.aircraft.forEachIndexed { i, a ->
+                    Choice(a.label, listOfNotNull(Types.airline(a.callsign), a.typeName, a.registration).distinct().joinToString(", "), if (i == 0) Modifier.focusRequester(results) else Modifier) { onPick(a) }
                 }
             }
         }
@@ -172,7 +209,7 @@ private fun Choice(title: String, detail: String?, modifier: Modifier, onClick: 
 }
 
 @Composable
-private fun SearchField(value: String, onChange: (String) -> Unit, onSearch: () -> Unit) {
+private fun SearchField(value: String, hint: String, onChange: (String) -> Unit, onSearch: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val on by source.collectIsFocusedAsState()
     val focus = LocalFocusManager.current
@@ -194,7 +231,7 @@ private fun SearchField(value: String, onChange: (String) -> Unit, onSearch: () 
         keyboardActions = KeyboardActions(onSearch = { onSearch() }, onDone = { onSearch() }),
         decorationBox = { inner ->
             Box(Modifier.background(Ink.panel, RoundedCornerShape(6.dp)).border(2.dp, if (on) Ink.cyan else Ink.panel, RoundedCornerShape(6.dp)).padding(horizontal = 16.dp, vertical = 11.dp)) {
-                if (value.isEmpty()) Label("Town, postcode, or coordinates", Type.body, color = Ink.dim)
+                if (value.isEmpty()) Label(hint, Type.body, color = Ink.dim)
                 inner()
             }
         },

@@ -24,11 +24,12 @@ private fun zoomText(z: Double) = when {
 
 private fun setText(u: Units?) = u?.title ?: "Your own mix"
 
-fun mainMenu(p: Prefs, update: Update, go: (Page) -> Unit): List<MenuItem> {
+fun mainMenu(p: Prefs, update: Update, find: () -> Unit = {}, go: (Page) -> Unit): List<MenuItem> {
     fun link(page: Page, value: String) = MenuItem(page.title, value, null, page) { go(page) }
     return listOf(
         MenuItem("Display", p.mode.title, { d -> update { it.copy(mode = cycle(Mode.entries, it.mode, d)) } }),
         MenuItem("Range", p.rangeLabel, { d -> update { it.copy(rangeIndex = (it.rangeIndex + d).coerceIn(0, 4)) } }),
+        MenuItem("Find a flight", "Anywhere in the world", null, open = find),
         link(Page.COLOURS, p.theme.title),
         link(Page.MAP, "Zoom, map style, info box, radar"),
         link(Page.AIRCRAFT, if (p.filtered) "Showing some aircraft only" else "Pictures, labels, trails, which to show"),

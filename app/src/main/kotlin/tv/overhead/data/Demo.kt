@@ -47,6 +47,13 @@ object Demo {
 
     private const val HALF_KM = 70.0
 
+    /** An invented past for one of them, ending at [until] (milliseconds since 1970). */
+    fun past(a: Aircraft, until: Long): List<Fix> = (50 downTo 1).map { m ->
+        val climb = a.climbFpm ?: 0
+        val height = if (climb == 0) (a.altitudeFt ?: 0) - 1_800 * (m - 25).coerceAtLeast(0) else (a.altitudeFt ?: 0) - climb * m
+        Fix(Geo.move(a.position, (a.track ?: 0.0) + 180 + m * 0.8, (a.speedKt ?: 0.0) * KT_TO_MS * 60 * m), height.coerceIn(0, 37_000), until - m * 60_000L)
+    }
+
     fun aircraft(home: LatLon, now: Long): List<Aircraft> = flights.mapIndexed { i, f ->
         val travelled = f.start + f.kt * KT_TO_MS * (now / 1000.0) / 1000 + HALF_KM
         val lap = Math.floorDiv(travelled.toLong(), (2 * HALF_KM).toLong())

@@ -8,14 +8,24 @@ import java.util.Locale
 import kotlin.math.ceil
 
 /** Free community ADS-B feeds. Both answer in the same readsb format, so either can stand in for the other. */
-class Feeds(private val fetch: (String) -> String = Http::text) {
-    private class Feed(val name: String, val url: (String, String, Int) -> String)
+class Feeds(private val spacingMs: Long = 1_100, private val fetch: (String) -> String = Http::text) {
+    private class Feed(val name: String, val one: String, val url: (String, String, Int) -> String)
 
     private val feeds = listOf(
-        Feed("adsb.lol") { lat, lon, nm -> "https://api.adsb.lol/v2/point/$lat/$lon/$nm" },
-        Feed("adsb.fi") { lat, lon, nm -> "https://opendata.adsb.fi/api/v3/lat/$lat/lon/$lon/dist/$nm" },
+        Feed("adsb.fi", "https://opendata.adsb.fi/api/v2") { lat, lon, nm -> "https://opendata.adsb.fi/api/v3/lat/$lat/lon/$lon/dist/$nm" },
+        // Allows 500 requests a day, which are better kept for traces: only it has those.
+        Feed("adsb.lol", "https://api.adsb.lol/v2") { lat, lon, nm -> "https://api.adsb.lol/v2/point/$lat/$lon/$nm" },
     )
     private var current = 0
+    private var usesOfBackup = 0
+    private var askedAt = 0L
+
+    /** They allow one request a second, so requests queue here, whoever makes them. */
+    private fun paced(url: String): String {
+        val wait = askedAt + spacingMs - System.nanoTime() / 1_000_000
+        if (askedAt != 0L && wait > 0) Thread.sleep(minOf(wait, spacingMs))
+        try { return fetch(url) } finally { askedAt = System.nanoTime() / 1_000_000 }
+    }
 
     data class Result(val source: String, val aircraft: List<Aircraft>, val grounded: List<String>)
 
@@ -25,12 +35,28 @@ class Feeds(private val fetch: (String) -> String = Http::text) {
         val lat = String.format(Locale.US, "%.2f", home.lat)
         val lon = String.format(Locale.US, "%.2f", home.lon)
         val nm = ceil(radiusMetres / 1852).toInt().coerceIn(5, 250)
+        return ask({ it.url(lat, lon, nm) }) { feed, json -> Result(feed.name, parse(json, clock()), grounded(json)) }
+    }
+
+    enum class By(val path: String) { HEX("hex"), CALLSIGN("callsign"), REGISTRATION("registration") }
+
+    /** Aircraft anywhere in the world by an exact name. Both feeds use the same paths. */
+    fun find(by: By, value: String, clock: () -> Long): Result = ask({ "${it.one}/${by.path}/$value" }) { feed, json -> Result(feed.name, parse(json, clock()), grounded(json)) }
+
+    @Synchronized
+    private fun ask(url: (Feed) -> String, read: (Feed, String) -> Result): Result {
+        if (current > 0 && ++usesOfBackup > 20) { current = 0; usesOfBackup = 0 }
         var error: Exception? = null
         repeat(feeds.size) {
             val feed = feeds[current]
             try {
-                val json = fetch(feed.url(lat, lon, nm))
-                return Result(feed.name, parse(json, clock()), grounded(json))
+                val json = try {
+                    paced(url(feed))
+                } catch (e: HttpException) {
+                    // Someone else at this address may have asked in the same second.
+                    if (e.code == 429 && current == 0) paced(url(feed)) else throw e
+                }
+                return read(feed, json)
             } catch (e: Exception) {
                 error = e
                 current = (current + 1) % feeds.size

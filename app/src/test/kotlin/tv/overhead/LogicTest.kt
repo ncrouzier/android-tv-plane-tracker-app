@@ -95,9 +95,9 @@ class LogicTest {
 
     @Test fun fallsBackToAnotherFeedAndSendsRoundedPosition() {
         val asked = ArrayList<String>()
-        val feeds = Feeds { url -> asked += url; if ("adsb.lol" in url) throw IOException("down"); """{"ac":[]}""" }
-        assertEquals("adsb.fi", feeds.near(LatLon(51.47712, -0.45999), 46_300.0) { 0 }.source)
-        assertTrue(asked[1].endsWith("/lat/51.48/lon/-0.46/dist/25"))
+        val feeds = Feeds(0) { url -> asked += url; if ("adsb.fi" in url) throw IOException("down"); """{"ac":[]}""" }
+        assertEquals("adsb.lol", feeds.near(LatLon(51.47712, -0.45999), 46_300.0) { 0 }.source)
+        assertTrue(asked[0].endsWith("/lat/51.48/lon/-0.46/dist/25"))
         feeds.near(london, 46_300.0) { 0 }
         assertEquals(3, asked.size) // stays with the one that worked
     }

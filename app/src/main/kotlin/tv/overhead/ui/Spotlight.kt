@@ -52,12 +52,15 @@ fun SpotlightScreen(scene: Scene) {
                     list.none { it.aircraft.hex == a.hex } -> "Out of range"
                     else -> "Number ${list.indexOfFirst { it.aircraft.hex == a.hex } + 1} of ${list.size} nearby"
                 }
-                Label(lead, Type.body, color = if (a.emergency) Ink.red else if (s.aircraft.hex == auto?.aircraft?.hex) Ink.magenta else soft)
+                val quiet = signalText(scene, s, second)
+                if (quiet != null) Label(quiet, Type.body, color = Ink.amber)
+                else Label(lead, Type.body, color = if (a.emergency) Ink.red else if (s.aircraft.hex == auto?.aircraft?.hex) Ink.magenta else soft)
                 Label(a.label, Type.huge)
                 Label(listOfNotNull(airlineOf(a, route), a.typeName).joinToString(", ").ifEmpty { "Unidentified aircraft" }, Type.head, maxLines = 2)
                 Spacer(Modifier.weight(1f))
-                if (route != null) RouteLine(route, s) else if (scene.sky.routeSettled(a)) Label("Departure and arrival airports not listed", Type.body, color = soft)
-                Spacer(Modifier.weight(1f))
+                if (route != null) RouteLine(route, s) else if (scene.sky.routeSettled(a)) Label(tookOff(scene, a) ?: "Departure and arrival airports not listed", Type.body, color = soft)
+                if (scene.selected == null) Spacer(Modifier.weight(1f))
+                else AltitudeGraph(scene, Modifier.weight(2f).padding(top = 14.dp, bottom = 12.dp, end = 40.dp).fillMaxWidth().heightIn(max = 110.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(26.dp)) {
                     Fact("Altitude", u.altitude(a.altitudeFt))
                     Fact("Speed", u.speed(a.speedKt))

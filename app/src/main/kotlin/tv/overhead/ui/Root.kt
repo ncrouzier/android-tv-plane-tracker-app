@@ -17,17 +17,21 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import android.os.SystemClock
 import kotlinx.coroutines.delay
+import tv.overhead.FindState
 import tv.overhead.SearchState
 import tv.overhead.SkyState
 import tv.overhead.Watch
 import tv.overhead.data.*
+import tv.overhead.model.Aircraft
 import tv.overhead.model.Geo
+import tv.overhead.model.Track
 
 @Composable
 fun Root(
     prefs: Prefs, sky: SkyState, search: SearchState, update: ((Prefs) -> Prefs) -> Unit,
     onDevice: () -> Unit, onSearch: (String) -> Unit, onPick: (Place) -> Unit,
     updates: UpdateState = UpdateState.Unknown, onUpdate: () -> Unit = {}, onWatch: (Watch?) -> Unit = {},
+    find: FindState = FindState.Idle, onFind: (String) -> Unit = {}, onFound: (Aircraft) -> Unit = {},
 ) {
     if (Ink.theme != prefs.theme) Ink.theme = prefs.theme
     var settingUp by remember { mutableStateOf(!prefs.ready) }
@@ -35,21 +39,26 @@ fun Root(
         BackHandler(enabled = prefs.ready) { settingUp = false }
         Setup(search, onDevice, onSearch, { onPick(it); settingUp = false }, { update { it.copy(demo = true) }; settingUp = false })
     } else {
-        Displays(prefs, sky, update, { settingUp = true }, updates, onUpdate, onWatch)
+        Displays(prefs, sky, update, { settingUp = true }, updates, onUpdate, onWatch, find, onFind, onFound)
     }
 }
 
 @Composable
-private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> Unit, changePlace: () -> Unit, updates: UpdateState, onUpdate: () -> Unit, onWatch: (Watch?) -> Unit) {
+private fun Displays(
+    prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> Unit, changePlace: () -> Unit, updates: UpdateState, onUpdate: () -> Unit,
+    onWatch: (Watch?) -> Unit, find: FindState, onFind: (String) -> Unit, onFound: (Aircraft) -> Unit,
+) {
     // The aircraft chosen with up and down, and whether the map is following it.
     var chosen by remember { mutableStateOf<String?>(null) }
     var chosenName by remember { mutableStateOf("") }
     var follow by remember { mutableStateOf(false) }
+    var whole by remember { mutableStateOf(false) }
+    var finding by remember { mutableStateOf(false) }
     var cameFrom by remember { mutableStateOf<Mode?>(null) }
     var order by remember { mutableStateOf(emptyList<String>()) }
     var steppedAt by remember { mutableLongStateOf(Long.MIN_VALUE / 2) }
     val following = follow && chosen != null && prefs.mode == Mode.MAP
-    val scene = Scene(sky, prefs, chosen, following, order)
+    val scene = Scene(sky, prefs, chosen, following, following && whole, order)
     val focus = remember { FocusRequester() }
     var menu by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf(Page.MAIN) }
@@ -63,12 +72,12 @@ private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> 
     fun say(text: String?) { hint = text; leaving = false; presses++ }
     fun go(to: Page) {
         // Going back lands on the line that led here.
-        selected = if (to == Page.MAIN && page != Page.MAIN) mainMenu(prefs, update) {}.indexOfFirst { it.page == page } else 0
+        selected = if (to == Page.MAIN && page != Page.MAIN) mainMenu(prefs, update, go = {}).indexOfFirst { it.page == page } else 0
         page = to
         resetting = false
     }
     val items = when (page) {
-        Page.MAIN -> mainMenu(prefs, update, ::go) + versionItem(updates, onUpdate)
+        Page.MAIN -> mainMenu(prefs, update, { menu = false; finding = true; onFind("") }, ::go) + versionItem(updates, onUpdate)
         Page.GENERAL -> pageItems(page, prefs, update) + generalItems(prefs, update, changePlace, resetting) {
             if (resetting) update { it.reset(Settings.defaultUnits()) }
             resetting = !resetting
@@ -76,7 +85,7 @@ private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> 
         else -> pageItems(page, prefs, update)
     }
 
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(finding) { if (!finding) focus.requestFocus() }
     LaunchedEffect(presses) { strip = true; delay(if (leaving) 3000 else 4500); strip = false; leaving = false }
     LaunchedEffect(prefs.mode) { if (prefs.mode != Mode.MAP) follow = false }
     LaunchedEffect(chosen, following) { onWatch(chosen?.let { Watch(it, following) }) }
@@ -89,11 +98,26 @@ private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> 
         }
     }
     LaunchedEffect(sky.tracks, chosen) {
+        // It is kept while it is quiet, so this only happens when the place or the kind of traffic changes.
         if (chosen != null && chosen !in sky.tracks) {
+            delay(1000)
             chosen = null
             follow = false
-            say("Lost the signal from $chosenName")
+            say("$chosenName is no longer here")
         }
+    }
+    var quiet by remember(chosen) { mutableStateOf(false) }
+    val heardAt = sky.tracks[chosen]?.aircraft?.positionAt
+    LaunchedEffect(chosen, heardAt) {
+        if (heardAt == null) return@LaunchedEffect
+        val left = heardAt + Track.SILENT_MS - SystemClock.elapsedRealtime()
+        if (left > 0) {
+            if (quiet) say("$chosenName is back")
+            quiet = false
+            delay(left)
+        }
+        if (!quiet) say(if (sky.landed == chosen) "$chosenName is on the ground" else "Lost the signal from $chosenName. Still listening for it.")
+        quiet = true
     }
     LaunchedEffect(prefs.rotateMinutes, presses, menu, following) {
         while (prefs.rotateMinutes > 0 && !menu && !following) {
@@ -101,21 +125,31 @@ private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> 
             update { it.copy(mode = it.nextInRotation() ?: it.mode) }
         }
     }
+    fun release() {
+        val back = cameFrom
+        if (following && back != null) update { it.copy(mode = back) }
+        chosen = null
+        follow = false
+        say(null)
+        strip = false
+    }
     // Once leaving, the next press goes to Android, which closes the app.
-    BackHandler(enabled = menu || chosen != null || !leaving) {
+    BackHandler(enabled = menu || finding || chosen != null || !leaving) {
         when {
+            finding -> finding = false
             menu -> if (page == Page.MAIN) menu = false else go(Page.MAIN)
-            chosen != null -> {
-                val back = cameFrom
-                if (following && back != null) update { it.copy(mode = back) }
-                chosen = null
-                follow = false
-                say(null)
-                strip = false
-            }
+            chosen != null -> release()
             else -> { say("Press Back again to leave Overhead"); leaving = true }
         }
     }
+
+    fun sayWhat() = say(
+        when {
+            !follow -> "OK follows $chosenName on the map. Back clears the selection."
+            !whole -> "Following $chosenName. Press OK for its whole flight."
+            else -> "The whole flight of $chosenName. OK or Back clears the selection."
+        },
+    )
 
     fun step(by: Int) {
         val now = SystemClock.elapsedRealtime()
@@ -129,7 +163,7 @@ private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> 
         chosenName = a.label
         order = list.map { it.aircraft.hex }
         steppedAt = now
-        say(if (following) "Following ${a.label}. Back stops following." else "OK follows ${a.label} on the map. Back clears the selection.")
+        sayWhat()
     }
 
     fun onKey(e: KeyEvent): Boolean {
@@ -137,6 +171,7 @@ private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> 
         val dy = when (e.key) { Key.DirectionUp -> -1; Key.DirectionDown -> 1; else -> 0 }
         val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter || e.key == Key.ButtonA
         val open = e.key == Key.Menu
+        if (finding) return false
         if (dx == 0 && dy == 0 && !ok && !open) return false
         if (e.type != KeyEventType.KeyDown) return true
         if ((ok || open) && e.nativeKeyEvent.repeatCount > 0) return true
@@ -154,10 +189,12 @@ private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> 
         }
         when {
             ok && chosen != null -> {
-                cameFrom = if (following) cameFrom else prefs.mode.takeIf { it != Mode.MAP }
-                follow = !following
-                if (follow) update { it.copy(mode = Mode.MAP) }
-                say(if (follow) "Following $chosenName. Back stops following." else "OK follows $chosenName on the map. Back clears the selection.")
+                // Each press goes one step on, and the last lets go, so that it can all be done without Back.
+                when {
+                    !following -> { cameFrom = prefs.mode.takeIf { it != Mode.MAP }; follow = true; whole = false; update { it.copy(mode = Mode.MAP) }; sayWhat() }
+                    !whole -> { whole = true; sayWhat() }
+                    else -> release()
+                }
             }
             ok || open -> { say(null); menu = true; page = Page.MAIN; selected = 0; resetting = false }
             dx != 0 -> { say(null); update { it.copy(mode = Mode.entries[Math.floorMod(it.mode.ordinal + dx, Mode.entries.size)]) } }
@@ -194,5 +231,16 @@ private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> 
         AnimatedVisibility(menu, Modifier.align(Alignment.CenterEnd), enter = slideInHorizontally(tween(220)) { it }, exit = slideOutHorizontally(tween(180)) { it }) {
             Menu(page, items, selected.coerceAtMost(items.lastIndex))
         }
+        if (finding) FindFlight(find, onFind, { a ->
+            onFound(a)
+            cameFrom = prefs.mode.takeIf { it != Mode.MAP }
+            chosen = a.hex
+            chosenName = a.label
+            follow = true
+            whole = false
+            finding = false
+            update { it.copy(mode = Mode.MAP) }
+            sayWhat()
+        })
     }
 }

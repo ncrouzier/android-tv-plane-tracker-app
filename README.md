@@ -20,7 +20,8 @@ If there is no photo, they show a drawing of that type instead, or of one that l
 Pictures can be switched off under Aircraft in the menu.
 
 Where the aircraft sends it, the app shows the altitude it is climbing or descending to. Departure and arrival
-airports come from published schedules, so private and some other flights have none.
+airports come from two published lists of routes, so private and some other flights have none. For those, the app says where
+the selected aircraft took off, if its record goes back that far.
 
 ## How often an aircraft has been seen
 
@@ -36,6 +37,8 @@ only if:
 
 Press Menu, or OK while no aircraft is selected:
 
+- **Find a flight:** by flight number (BA178), radio callsign (BAW178) or registration (G-VIIH), anywhere in the world
+
 - **Colors:** six themes, and dimming after sunset
 - **Map and radar:** map zoom and style, where the info box goes and its size, radar sweep, airports, and the direction you face
 - **Aircraft:** which to show, a minimum altitude, labels, sizes and trails
@@ -48,11 +51,17 @@ Press Menu, or OK while no aircraft is selected:
 - Left and right: change display
 - Up and down: select an aircraft, stepping through all those in range from the nearest. A frame marks it, and the lists
   on Radar and Board scroll to it
-- OK: follow the selected aircraft, keeping it in the middle of the map. With none selected, open the menu
+- OK: follow the selected aircraft, keeping it in the middle of the map. Again: show its whole flight. Again: clear the
+  selection. With none selected, open the menu
 - Menu: open the menu
 - Back: close the menu, or stop following and clear the selection. With none selected, press it twice to leave the app
 
-The range is in the menu. A followed aircraft is tracked past your range for as long as someone receives it.
+The range is in the menu. A followed aircraft is tracked wherever it goes. When nobody receives it, as often
+happens over oceans, the app says so, carries on along its last course as an estimate, and keeps asking for it until it
+is heard again.
+
+Selecting an aircraft also shows its flight so far: its path on the map, colored by altitude, and a graph of its altitude.
+Broken lines are stretches that nobody heard.
 
 Set "Direction you face when watching" to have Sky and Spotlight describe directions relative to your sofa
 ("Look behind you, to the left, 40° up").
@@ -101,8 +110,9 @@ A local release build uses the debug key unless `SIGNING_KEY_FILE` (the `.p12` f
 
 | Used for | Service |
 | --- | --- |
-| Aircraft positions | adsb.lol, falling back to adsb.fi |
-| Origin and destination | adsbdb |
+| Aircraft positions and flight search | [adsb.fi](https://adsb.fi), falling back to adsb.lol |
+| Flight so far | adsb.lol, which allows 500 requests a day |
+| Origin and destination | adsbdb, then [Virtual Radar Server standing data](https://github.com/vradarserver/standing-data) (public domain) |
 | Place search | Open-Meteo |
 | Map | OpenStreetMap |
 | Photos of the exact aircraft | airport-data.com, by transponder address, then registration. Photos of a different registration or type are refused |

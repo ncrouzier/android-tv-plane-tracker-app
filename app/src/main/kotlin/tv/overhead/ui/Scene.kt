@@ -12,6 +12,9 @@ import androidx.compose.foundation.border
 import android.os.SystemClock
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
@@ -38,6 +41,8 @@ class Scene(
     val sky: SkyState, val prefs: Prefs,
     /** The aircraft picked with the remote, if any, and whether the map stays centred on it. */
     val selected: String? = null, val following: Boolean = false,
+    /** The map shows all of the selected aircraft's flight, not just what is around it. */
+    val wholeFlight: Boolean = false,
     /** The order of the list, held still while someone is scrolling through it. */
     val order: List<String> = emptyList(),
 ) {
@@ -80,6 +85,7 @@ class Nearest {
 
 fun lookPhrase(s: Sighting, facing: Int?): String {
     val up = s.elevation
+    if (up < -0.5) return "Below the horizon, to the ${Geo.compassName(s.bearing)}"
     if (up >= 75) return "Look straight up"
     val where = if (facing == null) Geo.compassName(s.bearing) else when (Math.floorMod(Math.round(Geo.angleDiff(s.bearing, facing.toDouble()) / 45).toInt(), 8)) {
         0 -> "ahead, past the TV"
@@ -199,6 +205,7 @@ fun NearestSummary(scene: Scene, s: Sighting?, modifier: Modifier = Modifier) {
         val route = scene.sky.routeFor(s)
         val lead = when {
             a.hex != scene.selected -> "Nearest"
+            scene.wholeFlight -> "Whole flight"
             scene.following -> "Following"
             else -> "Selected"
         }
@@ -207,12 +214,71 @@ fun NearestSummary(scene: Scene, s: Sighting?, modifier: Modifier = Modifier) {
         val who = listOfNotNull(airlineOf(a, route), a.typeName).joinToString(", ")
         if (who.isNotEmpty()) Label(who, Type.body, maxLines = 2)
         if (route != null) Label("${route.from.city} (${route.from.code}) to ${route.to.city} (${route.to.code})", Type.body, Modifier.padding(top = 2.dp), Ink.cyan, maxLines = 2)
-        else if (scene.sky.routeSettled(a)) Label("Airports not listed", Type.body, Modifier.padding(top = 2.dp), Ink.dim)
+        else if (scene.sky.routeSettled(a)) Label(tookOff(scene, a) ?: "Airports not listed", Type.body, Modifier.padding(top = 2.dp), Ink.dim)
         Spacer(Modifier.height(6.dp))
         Label("${u.altitude(a.altitudeFt)}   ${u.speed(a.speedKt)}", Type.body)
         a.vertical?.let { v -> Label(v.word + (a.targetFt?.let { " to ${u.altitude(it)}" } ?: ""), Type.body) }
+        signalText(scene, s, SystemClock.elapsedRealtime())?.let { Label(it, Type.body, color = Ink.amber, maxLines = 2) }
         Label("${u.distance(s.distance)} away. ${lookPhrase(s, scene.prefs.facing)}.", Type.body, color = Ink.dim, maxLines = 2)
         scene.sky.seen[a.hex]?.let { Label(if (it == 1) "First time seen here" else "Seen here ${seenPhrase(it).lowercase()}", Type.body, color = Ink.amber) }
+    }
+}
+
+private fun duration(ms: Long) = (ms / 60_000).let { m -> if (m < 60) "$m min" else "${m / 60} h ${m % 60} min" }
+
+/** Says so when the selected aircraft has gone quiet. The app keeps listening for it. */
+fun signalText(scene: Scene, s: Sighting, now: Long): String? {
+    val a = s.aircraft
+    if (a.hex != scene.selected) return null
+    if (scene.sky.landed == a.hex) return "On the ground"
+    val quiet = s.track.silentFor(now)
+    if (quiet < Track.SILENT_MS) return null
+    return "No signal for ${duration(quiet)}. " + if (s.track.estimated(now)) "Estimated position." else "Last known position."
+}
+
+/** Where a flight without a published route began, if its record goes back to take-off. */
+@Composable
+fun tookOff(scene: Scene, a: Aircraft): String? {
+    val h = scene.sky.history?.takeIf { it.hex == a.hex && it.fromTheGround } ?: return null
+    val context = LocalContext.current
+    val start = h.fixes.first().position
+    val code = remember(start) { Airports.near(context, start, 8_000.0).minByOrNull { Geo.distance(it.position, start) }?.code } ?: return null
+    return "Took off from $code. Destination not listed"
+}
+
+/** How high the selected aircraft has been, from take-off or as far back as is known, until now. */
+@Composable
+fun AltitudeGraph(scene: Scene, modifier: Modifier = Modifier) {
+    val h = scene.sky.history?.takeIf { it.hex == scene.selected } ?: return
+    val fixes = remember(h) { h.fixes.filter { it.altitudeFt != null } }
+    val u = scene.prefs.measures
+    Column(modifier) {
+        if (fixes.size < 2 || fixes.last().at - fixes.first().at < 60_000) {
+            Label(if (h.loading) "Loading its altitude so far…" else "Its earlier altitude is not known", Type.small)
+            return@Column
+        }
+        val top = fixes.maxOf { it.altitudeFt!! }
+        Label("Altitude, last ${duration(fixes.last().at - fixes.first().at)}. Highest ${u.altitude(top)}", Type.small)
+        Canvas(Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp)) {
+            val from = fixes.first().at
+            val span = (fixes.last().at - from).toFloat()
+            val high = maxOf(top, 1_000) * 1.06f
+            fun at(f: Fix) = Offset((f.at - from) / span * size.width, size.height * (1 - f.altitudeFt!!.coerceAtLeast(0) / high))
+            val area = Path().apply {
+                moveTo(0f, size.height)
+                for (f in fixes) at(f).let { lineTo(it.x, it.y) }
+                lineTo(size.width, size.height)
+                close()
+            }
+            drawPath(area, Ink.cyan.copy(alpha = 0.16f))
+            drawLine(Ink.line, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
+            val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 5.dp.toPx()))
+            for (i in 1 until fixes.size) {
+                val gap = fixes[i].gap
+                drawLine(Ink.cyan.copy(alpha = if (gap) 0.5f else 1f), at(fixes[i - 1]), at(fixes[i]), 2.dp.toPx(), StrokeCap.Round, if (gap) dash else null)
+            }
+            drawCircle(Ink.magenta, 3.5.dp.toPx(), at(fixes.last()))
+        }
     }
 }
 

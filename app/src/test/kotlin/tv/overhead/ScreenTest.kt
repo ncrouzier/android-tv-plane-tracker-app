@@ -128,7 +128,7 @@ class ScreenTest {
         val now = SystemClock.elapsedRealtime()
         val tracks = Track.merge(emptyMap(), got.aircraft, now)
         val calls = sightings(tracks.values, home.position, 20.0, now).mapNotNull { it.aircraft.callsign }.filter { Types.isAirlineCallsign(it) }.take(12)
-        val routes = calls.associateWith { Thread.sleep(300); Routes.find(it) }
+        val routes = calls.associateWith { Thread.sleep(300); Routes.find(it, sightings(tracks.values, home.position, 20.0, now).first { s -> s.aircraft.callsign == it }.position) }
         println("LIVE ${got.source} ${got.aircraft.size} aircraft, ${routes.values.count { it != null }}/${calls.size} routes")
         start(Prefs(place = home, mode = Mode.MAP, units = Units.IMPERIAL), SkyState(tracks, routes, got.source, now, seen = tracks.keys.associateWith { 1 }))
         runBlocking {
@@ -178,7 +178,7 @@ class ScreenTest {
 
     private fun openPage(page: Page) {
         repeat(12) { press(KeyEvent.KEYCODE_DPAD_UP) }
-        repeat(mainMenu(prefs, {}) {}.indexOfFirst { it.page == page }) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
+        repeat(mainMenu(prefs, {}, go = {}).indexOfFirst { it.page == page }) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         rule.onNodeWithText("Back returns to the menu.").assertIsDisplayed()
     }
@@ -237,8 +237,8 @@ class ScreenTest {
         press(ok); settle(); assertEquals(Mode.MAP, prefs.mode); assertEquals(Watch(list.last().hex, true), watched)
         rule.onNodeWithText("Following, ${list.size} of ${list.size}").assertIsDisplayed(); shoot("follow")
         press(down); assertEquals(Watch(list[0].hex, true), watched); shoot("follow-next")
-        press(ok); assertEquals(Watch(list[0].hex, false), watched); press(ok); assertTrue(watched!!.follow)
-        back(); settle(); assertNull(watched); rule.onNodeWithText("Nearest").assertIsDisplayed(); assertFalse(rule.activity.isFinishing)
+        press(ok); assertEquals(Watch(list[0].hex, true), watched); rule.onNodeWithText("Whole flight", substring = true).assertExists()
+        back(); settle(); assertNull(watched); assertEquals(Mode.BOARD, prefs.mode); assertFalse(rule.activity.isFinishing)
     }
 
     @Test fun backReturnsToWhereFollowingStarted() {
@@ -263,8 +263,58 @@ class ScreenTest {
 
     @Test fun lostAircraftIsLetGo() {
         start(Prefs(demo = true)); val a = listed()[0]; press(down)
-        sky = sky.copy(tracks = sky.tracks - a.hex); settle(); settle()
-        rule.onNodeWithText("Lost the signal from ${a.label}").assertIsDisplayed(); assertNull(watched)
+        sky = sky.copy(tracks = sky.tracks - a.hex); settle(1500); settle()
+        rule.onNodeWithText("${a.label} is no longer here").assertIsDisplayed(); assertNull(watched)
+    }
+
+    /** A flight from New York to London that nobody heard for hours in the middle. */
+    private fun ocean(quietMinutes: Long = 0): Pair<SkyState, String> {
+        val s = demoSky(); val hex = listed0(s)
+        val jfk = Demo.routes["BAW178"]!!.from.position; val a = s.tracks[hex]!!.aircraft
+        val total = Geo.distance(jfk, a.position); val wall = System.currentTimeMillis() - 5_000
+        var from = jfk; val fixes = ArrayList<Fix>()
+        for (i in 0..200) {
+            if (i > 0) from = Geo.move(from, Geo.bearing(from, a.position), total / 200)
+            if (i in 60..150) continue
+            fixes += Fix(from, minOf(i * 3_500, 37_000, 11_500 + (200 - i) * 1_800), wall - (200 - i) * 120_000L, gap = i == 151)
+        }
+        val quiet = s.tracks.mapValues { (h, t) -> if (h == hex && quietMinutes > 0) Track.merge(mapOf(h to t.copy(aircraft = a.copy(altitudeFt = 37_000, positionAt = a.positionAt - quietMinutes * 60_000))), emptyList(), a.positionAt, h)[h]!! else t }
+        return s.copy(tracks = quiet, history = History(hex, History.thin(fixes), false)) to hex
+    }
+    private fun listed0(s: SkyState) = s.tracks.values.first { it.aircraft.callsign == "BAW178" }.aircraft.hex
+
+    @Test fun showsTheFlightSoFar() {
+        val (s, hex) = ocean()
+        start(Prefs(demo = true), s); press(down); assertEquals(hex, watched!!.hex)
+        rule.onNodeWithText("Altitude, last 6 h 40 min", substring = true).assertIsDisplayed(); shoot("flight-radar")
+        for (m in listOf(Mode.SKY, Mode.SPOTLIGHT)) { prefs = prefs.copy(mode = m); settle(1500); settle(3500); rule.onNodeWithText("Altitude, last", substring = true).assertIsDisplayed(); shoot("flight-${m.name.lowercase()}") }
+        press(ok); settle(); shoot("flight-map"); press(ok); settle(); rule.onNodeWithText("Whole flight, 1 of", substring = true).assertIsDisplayed(); shoot("flight-whole")
+        for (b in listOf(MapBox.TOP_RIGHT, MapBox.NONE)) { prefs = prefs.copy(mapBox = b); settle(); shoot("flight-whole-${b.name.lowercase()}") }
+        press(ok); assertNull(watched); assertEquals(Mode.SPOTLIGHT, prefs.mode) // the third press lets go, without Back
+    }
+
+    @Test fun keepsFollowingWithoutASignal() {
+        start(Prefs(demo = true)); press(down, ok); assertTrue(watched!!.follow)
+        val (s, hex) = ocean(quietMinutes = 95); sky = s; settle(); settle()
+        rule.onNodeWithText("Lost the signal from BAW178. Still listening for it.").assertIsDisplayed()
+        rule.onNodeWithText("No signal for 1 h 35 min. Estimated position.").assertIsDisplayed(); shoot("quiet-map")
+        assertEquals(Watch(hex, true), watched)
+        sky = ocean().first; settle(); settle(); rule.onNodeWithText("BAW178 is back").assertIsDisplayed(); assertEquals(Watch(hex, true), watched)
+    }
+
+    @Test fun findsAFlight() {
+        var find by mutableStateOf<FindState>(FindState.Idle); var asked = ""; var found: Aircraft? = null
+        prefs = Prefs(demo = true); sky = demoSky()
+        rule.setContent { Root(prefs, sky, search, { prefs = it(prefs) }, {}, {}, {}, onWatch = { watched = it }, find = find, onFind = { asked = it }, onFound = { found = it; sky = sky.copy(tracks = sky.tracks + (it.hex to Track(it, listOf(it.position)))) }) }
+        settle(); press(KeyEvent.KEYCODE_MENU); shoot("menu")
+        repeat(mainMenu(prefs, {}, go = {}).indexOfFirst { it.name == "Find a flight" }) { press(down) }; press(ok)
+        rule.onNode(hasSetTextAction()).assertIsFocused().performTextInput("ba178"); press(down, ok); assertEquals("ba178", asked)
+        val a = Demo.aircraft(LatLon(35.0, -150.0), 0)[0].copy(hex = "777777", callsign = "BAW9", registration = "G-VIIH", positionAt = SystemClock.elapsedRealtime())
+        find = FindState.Found(listOf(a, a.copy(hex = "2", callsign = "BAW10"))); settle(); shoot("find"); press(ok); settle()
+        assertEquals(a, found); assertEquals(Mode.MAP, prefs.mode); assertEquals(Watch("777777", true), watched); shoot("find-followed")
+        rule.onNodeWithText("Below the horizon", substring = true).assertIsDisplayed()
+        press(up); assertEquals(true, watched!!.follow) // the buttons work again
+        back(); press(KeyEvent.KEYCODE_MENU); repeat(2) { press(down) }; press(ok); find = FindState.Message("Not found"); settle(); shoot("find-none"); back(); rule.onNodeWithText("Find a flight").assertDoesNotExist()
     }
 
     @Test fun boxSizes() {

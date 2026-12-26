@@ -51,9 +51,10 @@ fun SkyScreen(scene: Scene) {
         Dome(scene, focus?.aircraft?.hex, Modifier.fillMaxHeight().padding(vertical = 10.dp).aspectRatio(1f))
         Column(Modifier.weight(1f).padding(start = 28.dp, top = 74.dp, bottom = 40.dp).fillMaxHeight()) {
             NearestSummary(scene, focus)
-            if (picture != null) PictureFrame(picture, 320.dp, 165.dp, Modifier.padding(top = 12.dp))
+            AltitudeGraph(scene, Modifier.padding(top = 10.dp).fillMaxWidth().height(80.dp))
+            if (picture != null) PictureFrame(picture, 320.dp, if (scene.selected == null) 165.dp else 120.dp, Modifier.padding(top = 12.dp))
             Spacer(Modifier.weight(1f))
-            Label(
+            if (scene.selected == null) Label(
                 if (scene.prefs.facing == null) "Looking straight up, with south at the bottom. Set the direction you face in the menu to line this up with your room."
                 else "Looking straight up. The bottom edge is the direction of the TV.",
                 Type.small, maxLines = 4,

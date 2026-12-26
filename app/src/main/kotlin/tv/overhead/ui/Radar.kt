@@ -19,7 +19,7 @@ import java.util.Locale
 import kotlin.math.*
 
 /** Larger airports, so there is something familiar on the scope. */
-private object Airports {
+object Airports {
     private var all: List<Airport>? = null
     fun near(c: Context, home: LatLon, metres: Double): List<Airport> {
         val list = all ?: c.assets.open("airports.csv").bufferedReader().useLines { lines ->
@@ -42,7 +42,8 @@ fun RadarScreen(scene: Scene) {
         Scope(scene, focus?.aircraft?.hex, Modifier.fillMaxHeight().padding(vertical = 10.dp).aspectRatio(1f))
         Column(Modifier.padding(start = 28.dp, top = 74.dp, bottom = 30.dp).fillMaxHeight()) {
             NearestSummary(scene, focus)
-            if (picture != null) PictureFrame(picture, 320.dp, 112.dp, Modifier.padding(top = 10.dp))
+            AltitudeGraph(scene, Modifier.padding(top = 6.dp).fillMaxWidth().height(50.dp))
+            if (picture != null) PictureFrame(picture, 320.dp, if (scene.selected == null) 112.dp else 54.dp, Modifier.padding(top = 8.dp))
             Spacer(Modifier.height(if (picture != null) 10.dp else 22.dp))
             TrafficList(scene, list, if (picture != null) 3 else 6, Modifier.weight(1f).clipToBounds())
         }

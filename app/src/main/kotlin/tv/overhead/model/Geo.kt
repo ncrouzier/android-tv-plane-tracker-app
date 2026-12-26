@@ -29,6 +29,14 @@ object Geo {
         return norm360(Math.toDegrees(atan2(y, x)))
     }
 
+    /** Points along the shortest way from [a] to [b], which is a curve on a map. Ends with [b], and leaves out [a]. */
+    fun arc(a: LatLon, b: LatLon, step: Double = 100_000.0): List<LatLon> {
+        val d = distance(a, b)
+        val n = ceil(d / step).toInt().coerceIn(1, 200)
+        val way = bearing(a, b)
+        return (1 until n).map { move(a, way, d * it / n) } + b
+    }
+
     fun move(from: LatLon, bearing: Double, metres: Double): LatLon {
         val d = metres / EARTH_M
         val b = rad(bearing)

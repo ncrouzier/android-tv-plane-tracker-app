@@ -36,6 +36,25 @@ class LiveLoopTest {
         println("LIVE loop furthest ${before.toInt() / 1000} km, following ${far(model.sky.value).toInt() / 1000} km")
         assertNotNull("nothing beyond the usual circle", chased)
         model.watch(null)
+        // Find a real flight by its registration, from a search that starts in an empty sky.
+        val known = model.sky.value.tracks.values.map { it.aircraft }.last { it.registration != null && it.callsign != null }
+        model.setHome(Place("Mid-ocean", "", LatLon(-40.0, -100.0), 0.0))
+        withTimeoutOrNull(3_000) { model.sky.first { it.tracks.isEmpty() } }
+        model.findFlight(known.registration!!)
+        val found = withTimeoutOrNull(12_000) { 
+            // The search runs on the main thread's queue, which only moves here when told to.
+            while (model.find.value is FindState.Busy || model.find.value is FindState.Idle) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); kotlinx.coroutines.delay(100) }
+            model.find.value
+        }
+        println("LIVE find ${known.registration}: ${(found as? FindState.Found)?.aircraft?.map { it.label } ?: found}")
+        assertTrue(found is FindState.Found)
+        model.adopt((found as FindState.Found).aircraft[0])
+        assertTrue(known.hex in model.sky.value.tracks)
+        val moved = withTimeoutOrNull(30_000) { model.sky.first { (it.history?.fixes?.size ?: 0) >= 3 } }
+        println("LIVE history ${model.sky.value.history?.fixes?.size} fixes, loading ${model.sky.value.history?.loading}")
+        assertNotNull("not kept up to date from far away", moved)
+        model.watch(null)
+        model.setHome(Place("London", "", home, 20.0))
         model.update { it.copy(demo = true) }
         val demo = withTimeoutOrNull(5_000) { model.sky.first { it.source == SkyState.DEMO_SOURCE } }!!
         assertTrue(demo.tracks.keys.all { it.startsWith("demo") })

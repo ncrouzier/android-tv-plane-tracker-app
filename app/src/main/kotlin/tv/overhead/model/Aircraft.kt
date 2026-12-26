@@ -66,6 +66,8 @@ data class Track(
     val trail: List<LatLon>,
     private val offset: LatLon = LatLon(0.0, 0.0),
     private val offsetAt: Long = 0,
+    /** Carry on along the last heading for hours without a signal, as over an ocean. */
+    private val coast: Boolean = false,
 ) {
     fun positionAt(now: Long): LatLon {
         val p = reckon(now)
@@ -76,26 +78,35 @@ data class Track(
     private fun reckon(now: Long): LatLon {
         val a = aircraft
         if (a.speedKt == null || a.track == null) return a.position
-        val seconds = min(now - a.positionAt, MAX_RECKON_MS).coerceAtLeast(0) / 1000.0
+        val seconds = min(now - a.positionAt, if (coast && (a.altitudeFt ?: 0) > COAST_ABOVE_FT) MAX_COAST_MS else MAX_RECKON_MS).coerceAtLeast(0) / 1000.0
         return Geo.move(a.position, a.track, a.speedKt * KT_TO_MS * seconds)
     }
 
+    fun silentFor(now: Long) = (now - aircraft.positionAt).coerceAtLeast(0)
+    /** True when the position is being worked out, not reported. */
+    fun estimated(now: Long) = coast && silentFor(now) > SILENT_MS && (aircraft.altitudeFt ?: 0) > COAST_ABOVE_FT && aircraft.speedKt != null && aircraft.track != null
+
     companion object {
+        const val SILENT_MS = 60_000L
+        private const val MAX_COAST_MS = 10 * 3_600_000L
+        // Lower than this it has probably landed.
+        private const val COAST_ABOVE_FT = 10_000
         private const val EASE_MS = 1500.0
         private const val MAX_RECKON_MS = 45_000L
         private const val DROP_MS = 60_000L
         private const val TRAIL_POINTS = 60
 
-        fun merge(old: Map<String, Track>, reports: List<Aircraft>, now: Long): Map<String, Track> {
+        /** [keep] is never dropped, however long it has been silent. */
+        fun merge(old: Map<String, Track>, reports: List<Aircraft>, now: Long, keep: String? = null): Map<String, Track> {
             val out = LinkedHashMap<String, Track>()
             // Keep aircraft that were missed by one or two updates.
-            old.values.filterTo(ArrayList()) { now - it.aircraft.positionAt < DROP_MS }
-                .forEach { out[it.aircraft.hex] = it }
+            old.values.filterTo(ArrayList()) { now - it.aircraft.positionAt < DROP_MS || it.aircraft.hex == keep }
+                .forEach { out[it.aircraft.hex] = if (it.coast == (it.aircraft.hex == keep)) it else it.copy(coast = !it.coast) }
             for (a in reports) {
                 if (now - a.positionAt >= DROP_MS) continue
                 val prev = old[a.hex]
                 if (prev == null) {
-                    out[a.hex] = Track(a, listOf(a.position))
+                    out[a.hex] = Track(a, listOf(a.position), coast = a.hex == keep)
                     continue
                 }
                 if (a.positionAt < prev.aircraft.positionAt) continue // an older report from another feed
@@ -108,6 +119,7 @@ data class Track(
                     trail = if (moved) (prev.trail + a.position).takeLast(TRAIL_POINTS) else prev.trail,
                     offset = if (jump < 20_000) LatLon(shown.lat - fresh.lat, shown.lon - fresh.lon) else LatLon(0.0, 0.0),
                     offsetAt = now,
+                    coast = a.hex == keep,
                 )
             }
             return out

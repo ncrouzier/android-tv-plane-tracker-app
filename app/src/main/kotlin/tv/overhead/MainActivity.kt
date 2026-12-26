@@ -32,7 +32,8 @@ class MainActivity : ComponentActivity() {
             val sky by model.sky.collectAsStateWithLifecycle()
             val search by model.search.collectAsStateWithLifecycle()
             val updates by Updates.current.collectAsStateWithLifecycle()
-            Root(prefs, sky, search, model::update, ::deviceLocation, model::findPlace, model::setHome, updates, model::updateApp, model::watch)
+            val find by model.find.collectAsStateWithLifecycle()
+            Root(prefs, sky, search, model::update, ::deviceLocation, model::findPlace, model::setHome, updates, model::updateApp, model::watch, find, model::findFlight, model::adopt)
         }
     }
 
