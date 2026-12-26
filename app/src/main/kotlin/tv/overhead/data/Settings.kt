@@ -65,6 +65,12 @@ enum class Traffic(val title: String) { ALL("Everything"), AIRLINES("Airlines on
 
 enum class Pictures(val title: String) { ALL("Photos, or drawings if none"), PHOTOS("Photos only"), DRAWINGS("Drawings only"), NONE("Off") }
 
+/** What the screensaver shows: always one display, or [mode] null for the ones that depend. */
+enum class Saver(val title: String, val mode: Mode?) {
+    LAST("The display you used last", null), CHANGING("A different display every few minutes", null),
+    RADAR("Radar", Mode.RADAR), MAP("Map", Mode.MAP), SKY("Sky", Mode.SKY), SPOTLIGHT("Spotlight", Mode.SPOTLIGHT), BOARD("Board", Mode.BOARD)
+}
+
 enum class Clock(val title: String) { AUTO("Same as this TV"), H12("12-hour"), H24("24-hour") }
 
 data class Prefs(
@@ -95,6 +101,7 @@ data class Prefs(
     val traffic: Traffic = Traffic.ALL,
     val minAltitudeFt: Int = 0,
     val pictures: Pictures = Pictures.ALL,
+    val saver: Saver = Saver.LAST,
 ) {
     val measures get() = Measures(units, altitudeUnits, speedUnits)
     /** The ready-made set that these units match, or null for a mixture. */
@@ -109,6 +116,12 @@ data class Prefs(
     /** The display to change to by itself, or null to stay. */
     fun nextInRotation(): Mode? = (1 until Mode.entries.size)
         .map { Mode.entries[(mode.ordinal + it) % Mode.entries.size] }.firstOrNull { it in rotateThrough }
+
+    /** The settings to run the screensaver with. */
+    fun asScreensaver() = copy(
+        mode = saver.mode ?: mode,
+        rotateMinutes = when (saver) { Saver.LAST -> rotateMinutes; Saver.CHANGING -> if (rotateMinutes > 0) rotateMinutes else 5; else -> 0 },
+    )
 
     /** Back to how the app came, without forgetting where the TV is. */
     fun reset(units: Units) = Prefs(mode = mode, place = place, demo = demo).with(units)
@@ -159,6 +172,7 @@ class Settings(private val store: SharedPreferences) {
             putString("traffic", p.traffic.name)
             putInt("minAltitude", p.minAltitudeFt)
             putString("pictures", p.pictures.name)
+            putString("saver", p.saver.name)
             p.place?.let {
                 putString("place", it.name)
                 putString("placeDetail", it.detail)
@@ -195,6 +209,7 @@ class Settings(private val store: SharedPreferences) {
             labelSize = store.getInt("labelSize", d.labelSize).coerceIn(Prefs.LABEL_SCALES.indices),
             traffic = named("traffic", d.traffic),
             pictures = named("pictures", d.pictures),
+            saver = named("saver", d.saver),
             minAltitudeFt = store.getInt("minAltitude", d.minAltitudeFt),
             demo = store.getBoolean("demo", false),
             rangeIndex = store.getInt("range", d.rangeIndex).coerceIn(0, 4),

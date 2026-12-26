@@ -73,7 +73,7 @@ fun chase(home: LatLon, fetched: Double, view: Double, followed: LatLon?): LatLo
 class SkyViewModel(app: Application) : AndroidViewModel(app) {
     val settings = Settings(app.getSharedPreferences("overhead", Context.MODE_PRIVATE))
     private val feeds = Feeds()
-    private val seenLog = SeenLog(app)
+    private val seenLog = SeenLog.of(app)
     private val _sky = MutableStateFlow(SkyState())
     val sky: StateFlow<SkyState> = _sky
     private val _search = MutableStateFlow<SearchState>(SearchState.Idle)
@@ -85,12 +85,14 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
     private var findJob: Job? = null
     private val pasts = HashMap<String, Pair<Long, List<Fix>>>()
     private var updatesCheckedAt: Long? = null
+    private val _logbook = MutableStateFlow<Logbook?>(null)
+    val logbook: StateFlow<Logbook?> = _logbook
 
-    /** Keeps the sky up to date until cancelled. Runs only while the app is on screen. */
-    suspend fun run() = coroutineScope {
+    /** Keeps the sky up to date until cancelled. Runs only while the app or the screensaver is on screen. */
+    suspend fun run(updates: Boolean = true) = coroutineScope {
         launch { lookUpRoutes() }
         launch { watch.map { it?.hex }.distinctUntilChanged().collectLatest { if (it != null) loadPast(it) } }
-        if (Updates.supported) launch { watchForUpdates() }
+        if (updates && Updates.supported) launch { watchForUpdates() }
         settings.prefs
             .map { Triple(it.demo, it.home, it.rangeMetres to minOf(1.0, it.mapZoom)).takeIf { _ -> it.ready } }
             .distinctUntilChanged()
@@ -128,7 +130,7 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
                 val alone = if (kept == null || (r.aircraft + around).any { it.hex == kept }) null else findKept(kept)
                 val also = around + alone?.aircraft.orEmpty()
                 val now = SystemClock.elapsedRealtime()
-                val heard = r.aircraft.map { SeenLog.Heard(it.hex, it.callsign, Geo.distance(home.position, it.position) <= range) }
+                val heard = r.aircraft.map { SeenLog.Heard(it.hex, it.callsign, Geo.distance(home.position, it.position) <= range, it.registration, it.type) }
                 val seen = withContext(Dispatchers.IO) { runCatching { seenLog.record(heard, r.grounded, System.currentTimeMillis()) }.getOrDefault(emptyMap()) }
                 _sky.update { it.copy(tracks = Track.merge(it.tracks, (r.aircraft + also).sortedBy(Aircraft::positionAt).associateBy(Aircraft::hex).values.toList(), now, watch.value?.hex), seen = it.seen.filterKeys(it.tracks::containsKey) + seen, source = r.source, updatedAt = now, failing = false,
                     landed = if (kept != null && (kept in r.grounded || alone?.grounded?.contains(kept) == true)) kept else null)
@@ -278,7 +280,10 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { if (release != null) Updates.install(getApplication(), release) else Updates.check() }
     }
 
-    override fun onCleared() = seenLog.close()
+    /** Reads the logbook afresh, each time it is opened. */
+    fun openLogbook() {
+        viewModelScope.launch { runCatching { withContext(Dispatchers.IO) { seenLog.logbook() } }.onSuccess { _logbook.value = it } }
+    }
 
     fun update(change: (Prefs) -> Prefs) = settings.update(change)
 

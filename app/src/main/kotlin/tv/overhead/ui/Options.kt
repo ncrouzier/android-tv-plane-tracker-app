@@ -24,18 +24,19 @@ private fun zoomText(z: Double) = when {
 
 private fun setText(u: Units?) = u?.title ?: "Your own mix"
 
-fun mainMenu(p: Prefs, update: Update, find: () -> Unit = {}, go: (Page) -> Unit): List<MenuItem> {
+fun mainMenu(p: Prefs, update: Update, find: () -> Unit = {}, logbook: () -> Unit = {}, go: (Page) -> Unit): List<MenuItem> {
     fun link(page: Page, value: String) = MenuItem(page.title, value, null, page) { go(page) }
     return listOf(
         MenuItem("Display", p.mode.title, { d -> update { it.copy(mode = cycle(Mode.entries, it.mode, d)) } }),
         MenuItem("Range", p.rangeLabel, { d -> update { it.copy(rangeIndex = (it.rangeIndex + d).coerceIn(0, 4)) } }),
         MenuItem("Find a flight", "Anywhere in the world", null, open = find),
+        MenuItem("Logbook", "What has flown over here", null, open = logbook),
         link(Page.COLOURS, p.theme.title),
         link(Page.MAP, "Zoom, map style, info box, radar"),
         link(Page.AIRCRAFT, if (p.filtered) "Showing some aircraft only" else "Pictures, labels, trails, which to show"),
         link(Page.UNITS, setText(p.unitSet)),
         link(Page.ROTATION, if (p.rotateMinutes == 0) "Off" else rotateText(p.rotateMinutes)),
-        link(Page.GENERAL, "Location, clock, demo, reset"),
+        link(Page.GENERAL, "Location, clock, screensaver, reset"),
     )
 }
 
@@ -92,8 +93,10 @@ fun pageItems(page: Page, p: Prefs, update: Update): List<MenuItem> = when (page
     Page.MAIN -> emptyList()
 }
 
-fun generalItems(p: Prefs, update: Update, changePlace: () -> Unit, resetting: Boolean, reset: () -> Unit) = listOfNotNull(
+fun generalItems(p: Prefs, update: Update, changePlace: () -> Unit, resetting: Boolean, screensaver: () -> Unit = {}, reset: () -> Unit) = listOfNotNull(
     MenuItem("Location", p.place?.name ?: "Not set", null, open = changePlace),
+    MenuItem("Screensaver shows", p.saver.title, { d -> update { it.copy(saver = cycle(Saver.entries, it.saver, d)) } }),
+    MenuItem("Use Overhead as the screensaver", "Opens this TV’s screensaver settings", null, open = screensaver),
     if (p.place == null) null else toggle("Demo traffic", p.demo, update) { it.copy(demo = !it.demo) },
     MenuItem("Reset all options", if (resetting) "Press OK again to reset" else "Keeps your location and flight counts", null, open = reset),
 )

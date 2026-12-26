@@ -33,18 +33,22 @@ only if:
 - it was gone for 20 minutes or more and came back under a different callsign; or
 - it was gone for 4 hours or more.
 
+The logbook is made from these counts, so it covers only the time that the app or its screensaver is on screen. It is kept
+on the TV. Single flights are kept for a year, counts for good. Demo traffic is not written down.
+
 ## Options
 
 Press Menu, or OK while no aircraft is selected:
 
 - **Find a flight:** by flight number (BA178), radio callsign (BAW178) or registration (G-VIIH), anywhere in the world
-
+- **Logbook:** what has flown over: totals, the most frequent visitors, the most common and the rarest types, the busiest hours, and the latest
+  flights. Left and right change page
 - **Colors:** six themes, and dimming after sunset
 - **Map and radar:** map zoom and style, where the info box goes and its size, radar sweep, airports, and the direction you face
 - **Aircraft:** which to show, a minimum altitude, labels, sizes and trails
 - **Units:** a ready-made set, or altitude, speed and distance separately
 - **Automatic display:** how often to change, and which displays to include
-- **General:** clock, location, demo traffic and reset
+- **General:** clock, location, screensaver, demo traffic and reset
 
 ## Remote
 
@@ -65,6 +69,21 @@ Broken lines are stretches that nobody heard.
 
 Set "Direction you face when watching" to have Sky and Spotlight describe directions relative to your sofa
 ("Look behind you, to the left, 40° up").
+
+## Screensaver
+
+Overhead can come up by itself when the TV is idle, showing the display you choose under General in the menu. Any button
+ends it. "Use Overhead as the screensaver" opens the TV's own settings, where you pick it.
+
+Many Google TV models only offer their own screensavers there. On those it can be set from a computer, over the same `adb`
+connection as below. First note what is set now, so that you can put it back:
+
+    adb shell settings get secure screensaver_components
+    adb shell settings put secure screensaver_components tv.overhead/tv.overhead.OverheadDream
+    adb shell settings put secure screensaver_enabled 1
+
+Android starts the screensaver only when nothing is playing, and does not start it over the open app, which keeps the
+screen on.
 
 ## Install on a TV
 

@@ -194,7 +194,7 @@ class ScreenTest {
         rule.onNodeWithText("Your own mix").assertIsDisplayed(); shoot("menu-units"); back()
         openPage(Page.AIRCRAFT); press(right, down, right); assertEquals(Traffic.AIRLINES, prefs.traffic); assertEquals(1000, prefs.minAltitudeFt); shoot("menu-aircraft"); back()
         openPage(Page.ROTATION); press(right, down, down, right); assertEquals(Mode.entries.toSet() - Mode.MAP, prefs.rotateThrough); assertEquals(Mode.SKY, prefs.nextInRotation()); shoot("menu-rotation"); back()
-        openPage(Page.GENERAL); press(right, down, down, down); assertEquals(Clock.H12, prefs.clock); shoot("menu-general")
+        openPage(Page.GENERAL); press(right, down, down, down, down, down); assertEquals(Clock.H12, prefs.clock); shoot("menu-general")
         press(ok); assertEquals(Theme.CONTRAST, prefs.theme) // asks first
         press(ok); assertEquals(Prefs(place = prefs.place, demo = true).with(Settings.defaultUnits()), prefs)
     }
@@ -315,6 +315,45 @@ class ScreenTest {
         rule.onNodeWithText("Below the horizon", substring = true).assertIsDisplayed()
         press(up); assertEquals(true, watched!!.follow) // the buttons work again
         back(); press(KeyEvent.KEYCODE_MENU); repeat(2) { press(down) }; press(ok); find = FindState.Message("Not found"); settle(); shoot("find-none"); back(); rule.onNodeWithText("Find a flight").assertDoesNotExist()
+    }
+
+    private fun someLog(): Logbook {
+        val log = SeenLog(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext, null)
+        val types = listOf("A320", "B738", "A20N", "A320", "A388", "C172", "B77W", "A321", "B744", "E190", "EC35", "A359")
+        val zone = java.util.TimeZone.getDefault(); val end = 1_800_000_000_000L; val r = java.util.Random(4)
+        for (h in 24 * 12 downTo 0) {
+            val at = end - h * 3_600_000L; val local = ((at + zone.getOffset(at)) / 3_600_000 % 24).toInt()
+            repeat(if (local < 6) r.nextInt(2) else 2 + r.nextInt(if (local in 7..9 || local in 17..19) 7 else 4)) {
+                val n = (r.nextDouble() * r.nextDouble() * 90).toInt()
+                log.record(listOf(SeenLog.Heard("4%05x".format(n), "BAW${100 + r.nextInt(800)}", true, "G-%c%c%c%c".format('A' + n % 26, 'E' + n % 7, 'K' + n % 11, 'A' + n / 26), types[if (n % 7 == 0) n % 12 else n % 4])), emptyList(), at + it)
+            }
+        }
+        return log.logbook(end)
+    }
+
+    @Test fun logbook() {
+        prefs = Prefs(demo = true); sky = demoSky(); var book by mutableStateOf<Logbook?>(null); var opened = 0
+        rule.setContent { Root(prefs, sky, search, { prefs = it(prefs) }, {}, {}, {}, logbook = book, onLogbook = { opened++ }) }
+        settle(); press(KeyEvent.KEYCODE_MENU); shoot("menu")
+        val steps = mainMenu(prefs, {}, go = {}).indexOfFirst { it.name == "Logbook" }
+        repeat(steps) { press(KeyEvent.KEYCODE_DPAD_DOWN) }; press(KeyEvent.KEYCODE_DPAD_CENTER); assertEquals(1, opened)
+        book = SeenLog(rule.activity, null).logbook(); settle(); rule.onNodeWithText("Demo traffic is not written down", substring = true).assertIsDisplayed()
+        book = someLog(); settle(); rule.onNodeWithText("Most frequent visitors").assertIsDisplayed(); shoot("logbook"); rule.onNodeWithText("Most common types").assertIsDisplayed()
+        press(KeyEvent.KEYCODE_DPAD_RIGHT); rule.onNodeWithText("Rarest").assertIsDisplayed(); shoot("logbook-types")
+        press(KeyEvent.KEYCODE_DPAD_RIGHT); rule.onNodeWithText("Latest flights").assertIsDisplayed(); shoot("logbook-latest")
+        press(KeyEvent.KEYCODE_DPAD_DOWN); rule.onNodeWithText("scroll, 13 to 25 of 200", substring = true).assertIsDisplayed()
+        repeat(30) { press(KeyEvent.KEYCODE_DPAD_DOWN) }; rule.onNodeWithText("188 to 200 of 200", substring = true).assertIsDisplayed()
+        assertEquals(Mode.RADAR, prefs.mode) // the displays behind it stay put
+        press(KeyEvent.KEYCODE_DPAD_CENTER); rule.onNodeWithText("Latest flights").assertDoesNotExist()
+        press(KeyEvent.KEYCODE_DPAD_RIGHT); assertEquals(Mode.MAP, prefs.mode)
+    }
+
+    @Test fun saysWhenTheTvHasNoScreensaverSettings() {
+        start(Prefs(demo = true)); press(KeyEvent.KEYCODE_MENU)
+        repeat(mainMenu(prefs, {}, go = {}).indexOfFirst { it.page == Page.GENERAL }) { press(KeyEvent.KEYCODE_DPAD_DOWN) }; press(KeyEvent.KEYCODE_DPAD_CENTER)
+        val at = (pageItems(Page.GENERAL, prefs) {} + generalItems(prefs, {}, {}, false) {}).indexOfFirst { it.name.startsWith("Use Overhead") }
+        repeat(at) { press(KeyEvent.KEYCODE_DPAD_DOWN) }; press(KeyEvent.KEYCODE_DPAD_CENTER)
+        rule.onNodeWithText("This TV hides its screensaver settings", substring = true).assertIsDisplayed()
     }
 
     @Test fun boxSizes() {

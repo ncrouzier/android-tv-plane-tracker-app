@@ -35,11 +35,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private fun clockText(context: android.content.Context, clock: Clock): String = when (clock) {
+internal fun clockText(context: android.content.Context, clock: Clock, at: Long = System.currentTimeMillis()): String = when (clock) {
     Clock.AUTO -> DateFormat.getTimeFormat(context)
     Clock.H12 -> SimpleDateFormat("h:mm a", Locale.getDefault())
     Clock.H24 -> SimpleDateFormat("HH:mm", Locale.getDefault())
-}.format(Date())
+}.format(Date(at))
 
 /** Place, live status and clock along the top of every display. */
 @Composable
@@ -109,7 +109,7 @@ fun Menu(page: Page, items: List<MenuItem>, selected: Int, modifier: Modifier = 
         items.forEachIndexed { i, item ->
             val on = i == selected
             Row(
-                Modifier.fillMaxWidth().background(if (on) Ink.cyan else Ink.black, RoundedCornerShape(6.dp)).padding(horizontal = 12.dp, vertical = 3.dp),
+                Modifier.fillMaxWidth().background(if (on) Ink.cyan else Ink.black, RoundedCornerShape(6.dp)).padding(horizontal = 12.dp, vertical = if (items.size > 10) 1.dp else 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
@@ -165,7 +165,7 @@ fun Setup(
 
 /** Finds one aircraft by name, wherever in the world it is. */
 @Composable
-fun FindFlight(state: FindState, onFind: (String) -> Unit, onPick: (Aircraft) -> Unit, modifier: Modifier = Modifier) {
+fun FindFlight(state: FindState, onFind: (String) -> Unit, onClose: () -> Unit, onPick: (Aircraft) -> Unit, modifier: Modifier = Modifier) {
     var query by remember { mutableStateOf("") }
     val first = remember { FocusRequester() }
     val results = remember { FocusRequester() }
@@ -178,6 +178,7 @@ fun FindFlight(state: FindState, onFind: (String) -> Unit, onPick: (Aircraft) ->
             Label("The map goes to it and follows it, wherever in the world it is.", Type.body, Modifier.padding(bottom = 12.dp), Ink.dim, maxLines = 2)
             Box(Modifier.focusRequester(first)) { SearchField(query, "Flight or registration", { query = it }) { keyboard?.hide(); onFind(query) } }
             Choice("Search", null, Modifier) { onFind(query) }
+            Choice("Close", null, Modifier, onClose)
             Label("For example BA178, BAW178 or G-VIIH.", Type.small, Modifier.padding(top = 4.dp))
         }
         Column(Modifier.weight(1f).padding(top = 92.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

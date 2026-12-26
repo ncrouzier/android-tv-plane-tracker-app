@@ -32,14 +32,17 @@ fun Root(
     onDevice: () -> Unit, onSearch: (String) -> Unit, onPick: (Place) -> Unit,
     updates: UpdateState = UpdateState.Unknown, onUpdate: () -> Unit = {}, onWatch: (Watch?) -> Unit = {},
     find: FindState = FindState.Idle, onFind: (String) -> Unit = {}, onFound: (Aircraft) -> Unit = {},
+    logbook: Logbook? = null, onLogbook: () -> Unit = {}, onScreensaver: () -> Boolean = { false }, idle: Boolean = false,
 ) {
     if (Ink.theme != prefs.theme) Ink.theme = prefs.theme
     var settingUp by remember { mutableStateOf(!prefs.ready) }
-    if (settingUp) {
+    if (idle && !prefs.ready) {
+        Box(Modifier.fillMaxSize().background(Ink.black), Alignment.Center) { Label("Open Overhead and choose a location first", Type.body, color = Ink.dim) }
+    } else if (settingUp) {
         BackHandler(enabled = prefs.ready) { settingUp = false }
         Setup(search, onDevice, onSearch, { onPick(it); settingUp = false }, { update { it.copy(demo = true) }; settingUp = false })
     } else {
-        Displays(prefs, sky, update, { settingUp = true }, updates, onUpdate, onWatch, find, onFind, onFound)
+        Displays(prefs, sky, update, { settingUp = true }, updates, onUpdate, onWatch, find, onFind, onFound, logbook, onLogbook, onScreensaver, idle)
     }
 }
 
@@ -47,12 +50,15 @@ fun Root(
 private fun Displays(
     prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> Unit, changePlace: () -> Unit, updates: UpdateState, onUpdate: () -> Unit,
     onWatch: (Watch?) -> Unit, find: FindState, onFind: (String) -> Unit, onFound: (Aircraft) -> Unit,
+    logbook: Logbook?, onLogbook: () -> Unit, onScreensaver: () -> Boolean, idle: Boolean,
 ) {
     // The aircraft chosen with up and down, and whether the map is following it.
     var chosen by remember { mutableStateOf<String?>(null) }
     var chosenName by remember { mutableStateOf("") }
     var follow by remember { mutableStateOf(false) }
     var whole by remember { mutableStateOf(false) }
+    var book by remember { mutableStateOf<BookPage?>(null) }
+    var bookRow by remember { mutableIntStateOf(0) }
     var finding by remember { mutableStateOf(false) }
     var cameFrom by remember { mutableStateOf<Mode?>(null) }
     var order by remember { mutableStateOf(emptyList<String>()) }
@@ -65,7 +71,7 @@ private fun Displays(
     var selected by remember { mutableIntStateOf(0) }
     var resetting by remember { mutableStateOf(false) }
     var presses by remember { mutableIntStateOf(0) }
-    var strip by remember { mutableStateOf(true) }
+    var strip by remember { mutableStateOf(!idle) }
     /** What the strip says instead of the list of displays. */
     var hint by remember { mutableStateOf<String?>(null) }
     var leaving by remember { mutableStateOf(false) }
@@ -77,8 +83,10 @@ private fun Displays(
         resetting = false
     }
     val items = when (page) {
-        Page.MAIN -> mainMenu(prefs, update, { menu = false; finding = true; onFind("") }, ::go) + versionItem(updates, onUpdate)
-        Page.GENERAL -> pageItems(page, prefs, update) + generalItems(prefs, update, changePlace, resetting) {
+        Page.MAIN -> mainMenu(prefs, update, { menu = false; finding = true; onFind("") }, { menu = false; book = BookPage.SUMMARY; bookRow = 0; onLogbook() }, ::go) + versionItem(updates, onUpdate)
+        Page.GENERAL -> pageItems(page, prefs, update) + generalItems(prefs, update, changePlace, resetting, {
+            if (!onScreensaver()) { menu = false; say("This TV hides its screensaver settings. The README explains another way.") }
+        }) {
             if (resetting) update { it.reset(Settings.defaultUnits()) }
             resetting = !resetting
         }
@@ -86,7 +94,7 @@ private fun Displays(
     }
 
     LaunchedEffect(finding) { if (!finding) focus.requestFocus() }
-    LaunchedEffect(presses) { strip = true; delay(if (leaving) 3000 else 4500); strip = false; leaving = false }
+    LaunchedEffect(presses) { if (idle && presses == 0) return@LaunchedEffect; strip = true; delay(if (leaving) 3000 else 4500); strip = false; leaving = false }
     LaunchedEffect(prefs.mode) { if (prefs.mode != Mode.MAP) follow = false }
     LaunchedEffect(chosen, following) { onWatch(chosen?.let { Watch(it, following) }) }
     val latest by rememberUpdatedState(scene)
@@ -119,8 +127,8 @@ private fun Displays(
         if (!quiet) say(if (sky.landed == chosen) "$chosenName is on the ground" else "Lost the signal from $chosenName. Still listening for it.")
         quiet = true
     }
-    LaunchedEffect(prefs.rotateMinutes, presses, menu, following) {
-        while (prefs.rotateMinutes > 0 && !menu && !following) {
+    LaunchedEffect(prefs.rotateMinutes, presses, menu, following, book) {
+        while (prefs.rotateMinutes > 0 && !menu && !following && book == null) {
             delay(prefs.rotateMinutes * 60_000L)
             update { it.copy(mode = it.nextInRotation() ?: it.mode) }
         }
@@ -134,8 +142,9 @@ private fun Displays(
         strip = false
     }
     // Once leaving, the next press goes to Android, which closes the app.
-    BackHandler(enabled = menu || finding || chosen != null || !leaving) {
+    if (!idle) BackHandler(enabled = book != null || menu || finding || chosen != null || !leaving) {
         when {
+            book != null -> book = null
             finding -> finding = false
             menu -> if (page == Page.MAIN) menu = false else go(Page.MAIN)
             chosen != null -> release()
@@ -175,6 +184,13 @@ private fun Displays(
         if (dx == 0 && dy == 0 && !ok && !open) return false
         if (e.type != KeyEventType.KeyDown) return true
         if ((ok || open) && e.nativeKeyEvent.repeatCount > 0) return true
+        book?.let {
+            // OK closes it too, for remotes without Back.
+            if (ok || open) { book = null; return true }
+            if (dx != 0) { book = BookPage.entries[Math.floorMod(it.ordinal + dx, BookPage.entries.size)]; bookRow = 0 }
+            if (it == BookPage.LATEST) bookRow = (bookRow + dy * (LATEST_ROWS - 1)).coerceIn(0, maxOf(0, (logbook?.latest?.size ?: 0) - LATEST_ROWS))
+            return true
+        }
         if (menu) {
             val item = items[selected.coerceAtMost(items.lastIndex)]
             when {
@@ -231,7 +247,8 @@ private fun Displays(
         AnimatedVisibility(menu, Modifier.align(Alignment.CenterEnd), enter = slideInHorizontally(tween(220)) { it }, exit = slideOutHorizontally(tween(180)) { it }) {
             Menu(page, items, selected.coerceAtMost(items.lastIndex))
         }
-        if (finding) FindFlight(find, onFind, { a ->
+        book?.let { LogbookScreen(it, logbook, bookRow, prefs, Modifier.offset { shift }) }
+        if (finding) FindFlight(find, onFind, { finding = false }, { a ->
             onFound(a)
             cameFrom = prefs.mode.takeIf { it != Mode.MAP }
             chosen = a.hex

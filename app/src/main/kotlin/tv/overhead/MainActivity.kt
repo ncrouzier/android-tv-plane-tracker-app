@@ -1,8 +1,10 @@
 package tv.overhead
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -33,9 +35,13 @@ class MainActivity : ComponentActivity() {
             val search by model.search.collectAsStateWithLifecycle()
             val updates by Updates.current.collectAsStateWithLifecycle()
             val find by model.find.collectAsStateWithLifecycle()
-            Root(prefs, sky, search, model::update, ::deviceLocation, model::findPlace, model::setHome, updates, model::updateApp, model::watch, find, model::findFlight, model::adopt)
+            val logbook by model.logbook.collectAsStateWithLifecycle()
+            Root(prefs, sky, search, model::update, ::deviceLocation, model::findPlace, model::setHome, updates, model::updateApp, model::watch, find, model::findFlight, model::adopt, logbook, model::openLogbook, ::chooseScreensaver)
         }
     }
+
+    /** Opens Android's list of screensavers, and says whether this TV has one. */
+    private fun chooseScreensaver() = runCatching { startActivity(Intent(Settings.ACTION_DREAM_SETTINGS)) }.isSuccess
 
     private fun deviceLocation() {
         val p = Manifest.permission.ACCESS_COARSE_LOCATION

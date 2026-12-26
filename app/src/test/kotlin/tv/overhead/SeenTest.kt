@@ -45,10 +45,45 @@ class SeenTest {
         assertEquals(0, air(0, "BAW1", false)); assertEquals(1, air(1, "BAW1")); assertEquals(1, air(5, "BAW1", false)); assertEquals(1, air(5, "BAW1"))
     }
     @Test fun survivesARestart() {
-        air(0, "BAW1"); air(60, "BAW2"); log.close()
+        air(0, "BAW1"); air(60, "BAW2")
         val again = SeenLog(RuntimeEnvironment.getApplication())
         assertEquals(2, air(5, "BAW2", log = again)); assertEquals(3, air(60, "BAW3", log = again))
     }
+    private fun hear(h: String, callsign: String?, reg: String? = null, type: String? = null, inRange: Boolean = true) = log.record(listOf(SeenLog.Heard(h, callsign, inRange, reg, type)), emptyList(), now)
+
+    @Test fun logbookAddsUp() {
+        val utc = java.util.TimeZone.getTimeZone("UTC"); val hour = 3_600_000L
+        now = 1_800_000_000_000L / (24 * hour) * (24 * hour) + 9 * hour + 1 // just after nine
+        hear("000001", null); now += 8_000; hear("000001", "BAW1", "G-AAAA", "A320") // callsign and type come late
+        hear("000002", "BAW2", "G-BBBB", "A388"); hear("000003", "FAR1", "G-CCCC", "C172", inRange = false)
+        now += 24 * hour; hear("000001", "BAW1")
+        now += 6 * hour; hear("000001", "BAW7"); hear("000004", "EZY4", "G-DDDD", "A320")
+        val b = log.logbook(now, utc)
+        assertEquals(listOf(5, 3, 2, 3), listOf(b.flights, b.aircraft, b.types, b.today)); assertEquals(3, b.busiest!!.second)
+        assertEquals(now / (24 * hour), b.busiest!!.first / (24 * hour))
+        assertEquals(3, b.hours[9]); assertEquals(2, b.hours[15]); assertEquals(5, b.hours.sum())
+        assertEquals(listOf("G-AAAA" to 3), b.visitors.map { it.name to it.count })
+        assertEquals(listOf("A388" to 1, "A320" to 4), b.rarest.map { it.type to it.count }); assertEquals(b.rarest.reversed().map { it.type }, b.commonest.map { it.type })
+        assertEquals(listOf("EZY4", "BAW7", "BAW1", "BAW2", "BAW1"), b.latest.map { it.name })
+        // West of Greenwich the same moment is another hour, and here the day before.
+        assertEquals(3, log.logbook(now, java.util.TimeZone.getTimeZone("GMT-10:00")).hours[23])
+        // Another run reads the same, and forgets single flights after a year but not the counts.
+        val again = SeenLog(RuntimeEnvironment.getApplication())
+        assertEquals(5, again.logbook(now, utc).latest.size)
+        SeenLog(RuntimeEnvironment.getApplication()).logbook(now + 400 * 24 * hour, utc).let { assertEquals(0, it.latest.size); assertEquals(5, it.flights); assertEquals("G-AAAA", it.visitors[0].name) }
+    }
+
+    @Test fun countsFromTheOldVersionAreKept() {
+        val app = RuntimeEnvironment.getApplication()
+        app.openOrCreateDatabase("old.db", 0, null).use {
+            it.execSQL("CREATE TABLE seen (hex TEXT PRIMARY KEY, count INTEGER, lastAt INTEGER, callsign TEXT, landed INTEGER, counted INTEGER) WITHOUT ROWID")
+            it.execSQL("INSERT INTO seen VALUES ('407959', 14, ${now - 60_000}, 'BAW1', 0, 1)"); it.version = 1
+        }
+        val old = SeenLog(app, "old.db")
+        assertEquals(14, old.logbook(now).flights); assertEquals("BAW1", old.logbook(now).visitors[0].name)
+        assertEquals(14, air(0, "BAW1", log = old)); assertEquals(15, air(24 * 60, "BAW1", log = old)); assertEquals(1, old.logbook(now).latest.size)
+    }
+
     @Test fun ignoresMadeUpAddresses() = assertTrue(log.record(listOf(SeenLog.Heard("~2a4f11", "X", true)), emptyList(), now).isEmpty())
 
     private fun plane(hex: String, reg: String?, type: String) = Feeds.parse(
