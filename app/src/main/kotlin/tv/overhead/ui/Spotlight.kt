@@ -54,15 +54,12 @@ fun SpotlightScreen(scene: Scene, pinned: String?) {
                 Label(a.label, Type.huge)
                 Label(listOfNotNull(airlineOf(a, route), a.typeName).joinToString(", ").ifEmpty { "Unidentified aircraft" }, Type.head, maxLines = 2)
                 Spacer(Modifier.weight(1f))
-                if (route != null) {
-                    RouteLine(route, s)
-                    Spacer(Modifier.weight(1f))
-                }
+                if (route != null) RouteLine(route, s) else if (scene.sky.routeSettled(a)) Label("Departure and arrival airports not listed", Type.body, color = soft)
+                Spacer(Modifier.weight(1f))
                 Row(horizontalArrangement = Arrangement.spacedBy(26.dp)) {
                     Fact("Altitude", u.altitude(a.altitudeFt))
                     Fact("Speed", u.speed(a.speedKt))
-                    val climb = a.climbFpm ?: 0
-                    Fact("Now", if (climb > 400) "Climbing" else if (climb < -400) "Descending" else "Level")
+                    a.vertical?.let { v -> a.targetFt.let { if (it != null) Fact("${v.word} to", u.altitude(it)) else Fact("Now", v.word) } }
                     Fact("Distance", u.distance(s.distance))
                     scene.sky.seen[a.hex]?.let { Fact("Seen here", seenPhrase(it)) }
                 }

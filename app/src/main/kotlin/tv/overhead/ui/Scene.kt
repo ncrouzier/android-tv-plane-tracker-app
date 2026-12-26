@@ -108,9 +108,11 @@ fun NearestSummary(scene: Scene, s: Sighting?, modifier: Modifier = Modifier) {
         Label(a.label, Type.title)
         val who = listOfNotNull(airlineOf(a, route), a.typeName).joinToString(", ")
         if (who.isNotEmpty()) Label(who, Type.body, maxLines = 2)
-        if (route != null) Label("${route.from.city} to ${route.to.city}", Type.body, Modifier.padding(top = 2.dp), Ink.cyan, maxLines = 2)
+        if (route != null) Label("${route.from.city} (${route.from.code}) to ${route.to.city} (${route.to.code})", Type.body, Modifier.padding(top = 2.dp), Ink.cyan, maxLines = 2)
+        else if (scene.sky.routeSettled(a)) Label("Airports not listed", Type.body, Modifier.padding(top = 2.dp), Ink.dim)
         Spacer(Modifier.height(6.dp))
         Label("${u.altitude(a.altitudeFt)}   ${u.speed(a.speedKt)}", Type.body)
+        a.vertical?.let { v -> Label(v.word + (a.targetFt?.let { " to ${u.altitude(it)}" } ?: ""), Type.body) }
         Label("${u.distance(s.distance)} away. ${lookPhrase(s, scene.prefs.facing)}.", Type.body, color = Ink.dim, maxLines = 2)
         scene.sky.seen[a.hex]?.let { Label(if (it == 1) "First time seen here" else "Seen here ${seenPhrase(it).lowercase()}", Type.body, color = Ink.amber) }
     }

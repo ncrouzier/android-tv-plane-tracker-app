@@ -15,6 +15,9 @@ An Android TV / Google TV app that shows the aircraft flying above your TV, live
 Spotlight, Radar and Sky also show a photo of that exact aircraft, when airport-data.com has one, with
 the photographer credited.
 
+Where the aircraft sends it, the app shows the altitude it is climbing or descending to. Departure and arrival
+airports come from published schedules, so private and some other flights have none.
+
 ## How often an aircraft has been seen
 
 The app counts separate flights by each airframe that come within the range you have chosen. Every display shows the
