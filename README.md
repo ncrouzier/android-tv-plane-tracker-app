@@ -24,12 +24,16 @@ Set "Direction you face when watching" to have Sky and Spotlight describe direct
 
 ## Install on a TV
 
+GitHub builds the APK on every push to `main`: open the latest run under Actions > Build APK and download
+`overhead-tv-apk` (a zip containing `app-release.apk`). Each of those builds is signed with a new temporary key, so to
+replace one already on the TV, run `adb uninstall tv.overhead` first. That clears the app's settings.
+
 1. On the TV, open Settings > System > About and press OK on the build number seven times.
 2. In Developer options, turn on USB debugging (or Wireless debugging).
 3. From a computer on the same network:
 
        adb connect <TV address>
-       adb install app/build/outputs/apk/release/app-release.apk
+       adb install app-release.apk
 
 The app then appears in the TV's app list. Android 6.0 or later.
 
