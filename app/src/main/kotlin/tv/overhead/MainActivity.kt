@@ -14,6 +14,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
+import tv.overhead.data.Updates
 import tv.overhead.ui.Root
 
 class MainActivity : ComponentActivity() {
@@ -30,7 +31,8 @@ class MainActivity : ComponentActivity() {
             val prefs by model.settings.prefs.collectAsStateWithLifecycle()
             val sky by model.sky.collectAsStateWithLifecycle()
             val search by model.search.collectAsStateWithLifecycle()
-            Root(prefs, sky, search, model::update, ::deviceLocation, model::findPlace, model::setHome)
+            val updates by Updates.current.collectAsStateWithLifecycle()
+            Root(prefs, sky, search, model::update, ::deviceLocation, model::findPlace, model::setHome, updates, model::updateApp)
         }
     }
 

@@ -158,6 +158,20 @@ class ScreenTest {
         press(KeyEvent.KEYCODE_DPAD_RIGHT); assertEquals(Mode.RADAR, prefs.mode) // keys still reach the display
     }
 
+    @Test fun updateIsOfferedAndInstalledFromTheMenu() {
+        var asked = 0
+        var updates by mutableStateOf<UpdateState>(UpdateState.Unknown)
+        prefs = Prefs(place = Place("London", "", LatLon(51.5, -0.12), 20.0), facing = 0); sky = demoSky()
+        rule.setContent { Root(prefs, sky, search, { prefs = it(prefs) }, {}, {}, {}, updates, { asked++ }) }
+        settle()
+        updates = UpdateState.Available(Release(42, "1.0.42", "", null)); settle()
+        rule.onNodeWithText("Version 1.0.42 is ready", substring = true).assertExists()
+        press(KeyEvent.KEYCODE_DPAD_CENTER); repeat(12) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
+        rule.onNodeWithText("Install version 1.0.42").assertIsDisplayed(); shoot("update")
+        press(KeyEvent.KEYCODE_DPAD_CENTER); assertEquals(1, asked)
+        updates = UpdateState.Installing(Release(42, "1.0.42", "", null)); settle(); shoot("installing")
+    }
+
     @Test fun spotlightSteps() {
         start(Prefs(demo = true, mode = Mode.SPOTLIGHT))
         rule.onNodeWithText("Nearest to you").assertExists()

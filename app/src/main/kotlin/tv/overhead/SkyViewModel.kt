@@ -47,10 +47,12 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
     private val _search = MutableStateFlow<SearchState>(SearchState.Idle)
     val search: StateFlow<SearchState> = _search
     private var searchJob: Job? = null
+    private var updatesCheckedAt: Long? = null
 
     /** Keeps the sky up to date until cancelled. Runs only while the app is on screen. */
     suspend fun run() = coroutineScope {
         launch { lookUpRoutes() }
+        if (Updates.supported) launch { watchForUpdates() }
         settings.prefs
             .map { Triple(it.demo, it.home, it.rangeMetres).takeIf { _ -> it.ready } }
             .distinctUntilChanged()
@@ -121,6 +123,28 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun trim(m: Map<String, Route?>) = if (m.size < 400) m else m.entries.drop(200).associate { it.key to it.value }
+
+    private suspend fun watchForUpdates() {
+        while (true) {
+            val now = SystemClock.elapsedRealtime()
+            // Coming back to the app is not a reason to ask again.
+            if (updatesCheckedAt.let { it == null || now - it > 3_600_000 }) {
+                updatesCheckedAt = now
+                Updates.check()
+            }
+            delay(12 * 3_600_000L)
+        }
+    }
+
+    /** What pressing OK on the version in the menu does: install what was found, or look again. */
+    fun updateApp() {
+        val release = when (val s = Updates.current.value) {
+            is UpdateState.Available -> s.release
+            is UpdateState.Failed -> s.release
+            else -> null
+        }
+        viewModelScope.launch { if (release != null) Updates.install(getApplication(), release) else Updates.check() }
+    }
 
     fun update(change: (Prefs) -> Prefs) = settings.update(change)
 

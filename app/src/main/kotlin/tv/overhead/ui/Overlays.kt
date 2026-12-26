@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import tv.overhead.BuildConfig
 import tv.overhead.SearchState
 import tv.overhead.data.*
 import tv.overhead.model.Geo
@@ -57,7 +58,7 @@ fun StatusBar(scene: Scene, modifier: Modifier = Modifier) {
 
 /** Shown for a few seconds after a button press, then gets out of the way. */
 @Composable
-fun ModeStrip(mode: Mode, modifier: Modifier = Modifier) {
+fun ModeStrip(mode: Mode, update: Release?, modifier: Modifier = Modifier) {
     Column(
         modifier.background(Ink.black.copy(alpha = 0.92f), RoundedCornerShape(8.dp)).border(1.dp, Ink.line, RoundedCornerShape(8.dp)).padding(horizontal = 22.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -70,6 +71,7 @@ fun ModeStrip(mode: Mode, modifier: Modifier = Modifier) {
             else "Left and right change display. Up and down change range. OK opens the menu.",
             Type.small, Modifier.padding(top = 6.dp),
         )
+        if (update != null) Label("Version ${update.name} is ready. Install it from the menu.", Type.small, Modifier.padding(top = 4.dp), Ink.green)
     }
 }
 
@@ -97,6 +99,20 @@ fun menuItems(p: Prefs, update: ((Prefs) -> Prefs) -> Unit, changePlace: () -> U
     )
 }
 
+/** The last line of the menu: which version this is, and any newer one. */
+fun versionItem(state: UpdateState, open: () -> Unit) = MenuItem(
+    "App version ${BuildConfig.VERSION_NAME}",
+    when (state) {
+        UpdateState.Unknown -> "Check for updates"
+        UpdateState.Checking -> "Checking…"
+        UpdateState.Current -> "Up to date"
+        is UpdateState.Available -> "Install version ${state.release.name}"
+        is UpdateState.Installing -> "Installing. Confirm when asked, then reopen the app"
+        is UpdateState.Failed -> "${state.message}. OK to retry"
+    },
+    null, open,
+)
+
 @Composable
 fun Menu(items: List<MenuItem>, selected: Int, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxHeight().width(400.dp).background(Ink.black).padding(start = 20.dp, end = SafeX - 8.dp, top = SafeY)) {
@@ -104,12 +120,12 @@ fun Menu(items: List<MenuItem>, selected: Int, modifier: Modifier = Modifier) {
         items.forEachIndexed { i, item ->
             val on = i == selected
             Row(
-                Modifier.fillMaxWidth().background(if (on) Ink.cyan else Ink.black, RoundedCornerShape(6.dp)).padding(horizontal = 12.dp, vertical = 6.dp),
+                Modifier.fillMaxWidth().background(if (on) Ink.cyan else Ink.black, RoundedCornerShape(6.dp)).padding(horizontal = 12.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
                     Label(item.name, Type.small, color = if (on) Ink.black else Ink.dim)
-                    Label(item.value, Type.body, color = if (on) Ink.black else Ink.text)
+                    Label(item.value, Type.body, maxLines = 2, color = if (on) Ink.black else Ink.text)
                 }
                 if (on) Label(if (item.change != null) "◀ ▶" else "OK", Type.small, color = Ink.black)
             }
@@ -139,7 +155,7 @@ fun Setup(
             SearchField(query, { query = it }) { keyboard?.hide(); onSearch(query) }
             Choice("Try it with demo traffic", null, Modifier, onDemo)
             Spacer(Modifier.weight(1f))
-            Label("Your position is rounded to about 1 km before it is sent to the flight-data services. Nothing else leaves this device except place searches and map requests.", Type.small, maxLines = 3)
+            Label("Your position is rounded to about 1 km before it is sent to the flight-data services. Nothing else leaves this device except place searches, map requests and update checks.", Type.small, maxLines = 3)
         }
         Column(Modifier.weight(1f).padding(top = 92.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when (state) {

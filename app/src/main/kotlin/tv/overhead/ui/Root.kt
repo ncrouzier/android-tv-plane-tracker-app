@@ -24,18 +24,19 @@ import tv.overhead.data.*
 fun Root(
     prefs: Prefs, sky: SkyState, search: SearchState, update: ((Prefs) -> Prefs) -> Unit,
     onDevice: () -> Unit, onSearch: (String) -> Unit, onPick: (Place) -> Unit,
+    updates: UpdateState = UpdateState.Unknown, onUpdate: () -> Unit = {},
 ) {
     var settingUp by remember { mutableStateOf(!prefs.ready) }
     if (settingUp) {
         BackHandler(enabled = prefs.ready) { settingUp = false }
         Setup(search, onDevice, onSearch, { onPick(it); settingUp = false }, { update { it.copy(demo = true) }; settingUp = false })
     } else {
-        Displays(prefs, sky, update) { settingUp = true }
+        Displays(prefs, sky, update, { settingUp = true }, updates, onUpdate)
     }
 }
 
 @Composable
-private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> Unit, changePlace: () -> Unit) {
+private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> Unit, changePlace: () -> Unit, updates: UpdateState, onUpdate: () -> Unit) {
     val scene = Scene(sky, prefs)
     val focus = remember { FocusRequester() }
     var menu by remember { mutableStateOf(false) }
@@ -43,7 +44,7 @@ private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> 
     var pinned by remember { mutableStateOf<String?>(null) }
     var presses by remember { mutableIntStateOf(0) }
     var strip by remember { mutableStateOf(true) }
-    val items = menuItems(prefs, update, changePlace)
+    val items = menuItems(prefs, update, changePlace) + versionItem(updates, onUpdate)
 
     LaunchedEffect(Unit) { focus.requestFocus() }
     LaunchedEffect(presses) { strip = true; delay(4500); strip = false }
@@ -110,7 +111,7 @@ private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> 
             }
             StatusBar(scene, Modifier.align(Alignment.TopCenter))
         }
-        AnimatedVisibility(strip && !menu, Modifier.align(Alignment.BottomCenter).padding(bottom = SafeY), enter = fadeIn(), exit = fadeOut()) { ModeStrip(prefs.mode) }
+        AnimatedVisibility(strip && !menu, Modifier.align(Alignment.BottomCenter).padding(bottom = SafeY), enter = fadeIn(), exit = fadeOut()) { ModeStrip(prefs.mode, (updates as? UpdateState.Available)?.release) }
         AnimatedVisibility(menu, Modifier.align(Alignment.CenterEnd), enter = slideInHorizontally(tween(220)) { it }, exit = slideOutHorizontally(tween(180)) { it }) {
             Menu(items, selected.coerceAtMost(items.lastIndex))
         }

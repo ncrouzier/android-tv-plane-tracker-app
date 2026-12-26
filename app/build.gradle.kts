@@ -13,8 +13,10 @@ android {
         applicationId = "tv.overhead"
         minSdk = 23
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        // GitHub numbers its builds; anything else is a development build.
+        val build = System.getenv("BUILD_NUMBER")?.toIntOrNull()
+        versionCode = build ?: 1
+        versionName = if (build == null) "1.0-dev" else "1.0.$build"
     }
     // The permanent key, when SIGNING_KEY_FILE and SIGNING_KEY_PASSWORD are set (see README).
     val keyFile = System.getenv("SIGNING_KEY_FILE").orEmpty()
@@ -38,7 +40,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all { it.maxHeapSize = "2g"; it.maxParallelForks = 2 }

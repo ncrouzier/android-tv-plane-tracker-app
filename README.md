@@ -24,25 +24,32 @@ Set "Direction you face when watching" to have Sky and Spotlight describe direct
 
 ## Install on a TV
 
-GitHub builds the APK on every push to `main`: open the latest run under Actions > Build APK and download
-`overhead-tv-apk` (a zip containing `app-release.apk`).
+Download the newest version, straight on the TV or on a computer:
 
-To let new builds update an installed app, create a permanent signing key once, on your own computer:
+    https://github.com/ncrouzier/android-tv-plane-tracker-app/releases/latest/download/overhead-tv.apk
 
-    ./scripts/create-signing-key.sh
+**On the TV:** open that link in a browser app such as Downloader, and allow it to install unknown apps when asked.
 
-It needs `openssl`, and saves the key as GitHub secrets if `gh` is signed in; otherwise it says what to paste where.
-Keep a private backup of the key. Until the secrets exist, each build has a temporary key, and replacing an installed
-app means running `adb uninstall tv.overhead` first, which clears its settings.
+**From a computer:** turn on USB or wireless debugging in the TV's Developer options (press OK seven times on the build
+number under Settings > System > About), then:
 
-1. On the TV, open Settings > System > About and press OK on the build number seven times.
-2. In Developer options, turn on USB debugging (or Wireless debugging).
-3. From a computer on the same network:
+    adb connect <TV address>
+    adb install -r overhead-tv.apk
 
-       adb connect <TV address>
-       adb install app-release.apk
+Android 6.0 or later.
 
-The app then appears in the TV's app list. Android 6.0 or later.
+### Updates
+
+The app looks for a new release when it opens and twice a day while it is on screen. When there is one, choose
+"App version" at the bottom of the menu. The first time, Android asks you to let Overhead install unknown apps. It asks
+you to confirm every update, then closes the app; open it again to carry on. Settings are kept.
+
+### Releases
+
+GitHub tests, builds and releases every push to `main` that changes more than documentation. Releases are signed with a
+permanent key held in the repository's secrets, made once with `./scripts/create-signing-key.sh`. Keep a private backup
+of that key: without it, installed apps cannot be updated. If the secrets are missing, the build still produces an APK
+under Actions, but no release.
 
 ## Build
 
@@ -63,6 +70,7 @@ A local release build uses the debug key unless `SIGNING_KEY_FILE` (the `.p12` f
 | Origin and destination | adsbdb |
 | Place search | Open-Meteo |
 | Map | OpenStreetMap |
+| Updates | GitHub releases |
 | Airports on the radar | OurAirports (bundled, public domain) |
 
 None needs a key. They are run for personal, non-commercial use, so check each one's terms before publishing or
