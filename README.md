@@ -12,6 +12,16 @@ An Android TV / Google TV app that shows the aircraft flying above your TV, live
 | Spotlight | One aircraft, very large: airline, type, route, and which way to look to see it |
 | Board | An airport-style board with letters that riffle into place |
 
+## How often an aircraft has been seen
+
+The app counts separate flights by each airframe that come within the range you have chosen. Every display shows the
+count, and it is kept between runs. Losing the signal, or closing the app, does not add one. An aircraft counts again
+only if:
+
+- it was heard on the ground, and was not in the air again for at least 10 minutes; or
+- it was gone for 20 minutes or more and came back under a different callsign; or
+- it was gone for 4 hours or more.
+
 ## Remote
 
 - Left and right: change display

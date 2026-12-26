@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -38,10 +39,10 @@ fun RadarScreen(scene: Scene) {
     val focus = nearest.of(list)
     Row(Modifier.fillMaxSize().padding(horizontal = SafeX)) {
         Scope(scene, focus?.aircraft?.hex, Modifier.fillMaxHeight().padding(vertical = 10.dp).aspectRatio(1f))
-        Column(Modifier.padding(start = 28.dp, top = 74.dp, bottom = 74.dp).fillMaxHeight()) {
+        Column(Modifier.padding(start = 28.dp, top = 74.dp, bottom = 30.dp).fillMaxHeight()) {
             NearestSummary(scene, focus)
             Spacer(Modifier.height(22.dp))
-            TrafficList(scene, list.filter { it !== focus }.take(6))
+            TrafficList(scene, list.filter { it !== focus }.take(6), Modifier.weight(1f).clipToBounds())
         }
     }
 }

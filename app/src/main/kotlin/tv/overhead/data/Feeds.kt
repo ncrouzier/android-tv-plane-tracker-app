@@ -17,7 +17,7 @@ class Feeds(private val fetch: (String) -> String = Http::text) {
     )
     private var current = 0
 
-    data class Result(val source: String, val aircraft: List<Aircraft>)
+    data class Result(val source: String, val aircraft: List<Aircraft>, val grounded: List<String>)
 
     /** Tries the feed that last worked, then the other. Throws the last error if both fail. */
     fun near(home: LatLon, radiusMetres: Double, clock: () -> Long): Result {
@@ -29,7 +29,8 @@ class Feeds(private val fetch: (String) -> String = Http::text) {
         repeat(feeds.size) {
             val feed = feeds[current]
             try {
-                return Result(feed.name, parse(fetch(feed.url(lat, lon, nm)), clock()))
+                val json = fetch(feed.url(lat, lon, nm))
+                return Result(feed.name, parse(json, clock()), grounded(json))
             } catch (e: Exception) {
                 error = e
                 current = (current + 1) % feeds.size
@@ -39,10 +40,15 @@ class Feeds(private val fetch: (String) -> String = Http::text) {
     }
 
     companion object {
-        fun parse(json: String, now: Long): List<Aircraft> {
+        fun parse(json: String, now: Long): List<Aircraft> = entries(json).mapNotNull { one(it, now) }
+
+        /** Addresses of aircraft that are on the ground. They are not shown, but they end a flight. */
+        fun grounded(json: String): List<String> = entries(json).filter { it.opt("alt_baro") == "ground" }.mapNotNull { it.str("hex") }
+
+        private fun entries(json: String): List<JSONObject> {
             val root = JSONObject(json)
             val list: JSONArray = root.optJSONArray("ac") ?: root.optJSONArray("aircraft") ?: throw IllegalStateException("No aircraft list")
-            return (0 until list.length()).mapNotNull { i -> list.optJSONObject(i)?.let { one(it, now) } }
+            return (0 until list.length()).mapNotNull { list.optJSONObject(it) }
         }
 
         private fun one(o: JSONObject, now: Long): Aircraft? {

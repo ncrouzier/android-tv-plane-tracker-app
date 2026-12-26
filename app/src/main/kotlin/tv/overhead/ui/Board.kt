@@ -26,15 +26,16 @@ fun BoardScreen(scene: Scene) {
             EmptySky(scene)
             return@Column
         }
-        Line(Modifier.padding(bottom = 6.dp)) { w, i -> Label(listOf("Flight", "From", "To", "Aircraft", "Altitude", "Distance")[i], Type.small, w) }
+        Line(Modifier.padding(bottom = 6.dp)) { w, i -> Label(listOf("Flight", "From", "To", "Aircraft", "Altitude", "Distance", "Seen")[i], Type.small, w) }
         for (i in 0 until ROWS) {
             val s = list.getOrNull(i)
             val r = s?.let { scene.sky.routeFor(it) }
             val a = s?.aircraft
             val from = r?.from?.city ?: a?.let { airlineOf(it, null) } ?: if (a != null) "Not listed" else ""
-            val cells = if (s == null || a == null) List(6) { "" } else listOf(
+            val cells = if (s == null || a == null) List(7) { "" } else listOf(
                 a.label, from, r?.to?.city ?: "", a.type ?: "–", u.altitude(a.altitudeFt),
                 "${u.distance(s.distance)} ${Geo.compassShort(s.bearing)}",
+                scene.sky.seen[a.hex]?.toString() ?: "",
             )
             Line(Modifier.background(if (i % 2 == 0) Ink.panel else Color.Transparent).height(41.dp)) { w, c ->
                 val color = when {
@@ -52,8 +53,8 @@ fun BoardScreen(scene: Scene) {
 @Composable
 private fun Line(modifier: Modifier, cell: @Composable (Modifier, Int) -> Unit) =
     Row(modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        val widths = listOf(1.15f, 1.95f, 1.95f, 0.95f, 1.25f, 1.3f)
-        widths.forEachIndexed { i, w -> cell(Modifier.weight(w).padding(end = 8.dp), i) }
+        val widths = listOf(1.12f, 1.95f, 1.95f, 0.75f, 1.2f, 1.2f, 0.45f)
+        widths.forEachIndexed { i, w -> cell(Modifier.weight(w).padding(end = 6.dp), i) }
     }
 
 @Composable

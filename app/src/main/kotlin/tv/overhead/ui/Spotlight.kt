@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import tv.overhead.data.seenPhrase
 import tv.overhead.model.*
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -56,12 +57,13 @@ fun SpotlightScreen(scene: Scene, pinned: String?) {
                     RouteLine(route, s)
                     Spacer(Modifier.weight(1f))
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(38.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(26.dp)) {
                     Fact("Altitude", u.altitude(a.altitudeFt))
                     Fact("Speed", u.speed(a.speedKt))
                     val climb = a.climbFpm ?: 0
                     Fact("Now", if (climb > 400) "Climbing" else if (climb < -400) "Descending" else "Level")
                     Fact("Distance", u.distance(s.distance))
+                    scene.sky.seen[a.hex]?.let { Fact("Seen here", seenPhrase(it)) }
                 }
             }
             Column(Modifier.width(250.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {

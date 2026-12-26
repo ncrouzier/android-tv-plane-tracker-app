@@ -84,6 +84,7 @@ class LogicTest {
           {"hex":"400003","lat":51.7,"lon":-0.1,"dbFlags":1}],"msg":"No error"}"""
         val list = Feeds.parse(json, 100_000)
         assertEquals(listOf("4ca123", "400003"), list.map { it.hex })
+        assertEquals(listOf("400001"), Feeds.grounded(json))
         val a = list[0]
         assertEquals("RYR82PK", a.callsign); assertEquals("Boeing 737-800", a.typeName)
         assertEquals(97_500, a.positionAt); assertTrue(a.emergency)

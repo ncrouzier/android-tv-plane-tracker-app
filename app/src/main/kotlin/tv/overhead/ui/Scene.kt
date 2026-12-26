@@ -5,6 +5,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import tv.overhead.data.seenPhrase
 import tv.overhead.SkyState
 import tv.overhead.data.Prefs
 import tv.overhead.model.*
@@ -67,6 +68,7 @@ fun NearestSummary(scene: Scene, s: Sighting?, modifier: Modifier = Modifier) {
         Spacer(Modifier.height(6.dp))
         Label("${u.altitude(a.altitudeFt)}   ${u.speed(a.speedKt)}", Type.body)
         Label("${u.distance(s.distance)} away. ${lookPhrase(s, scene.prefs.facing)}.", Type.body, color = Ink.dim, maxLines = 2)
+        scene.sky.seen[a.hex]?.let { Label(if (it == 1) "First time seen here" else "Seen here ${seenPhrase(it).lowercase()}", Type.body, color = Ink.amber) }
     }
 }
 

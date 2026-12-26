@@ -23,6 +23,8 @@ data class SkyState(
     /** elapsedRealtime of the last good update, or null before the first. */
     val updatedAt: Long? = null,
     val failing: Boolean = false,
+    /** How many separate flights each aircraft has made past this TV. */
+    val seen: Map<String, Int> = emptyMap(),
 ) {
     fun routeFor(s: Sighting): Route? {
         val r = routes[s.aircraft.callsign] ?: return null
@@ -42,6 +44,7 @@ sealed interface SearchState {
 class SkyViewModel(app: Application) : AndroidViewModel(app) {
     val settings = Settings(app.getSharedPreferences("overhead", Context.MODE_PRIVATE))
     private val feeds = Feeds()
+    private val seenLog = SeenLog(app)
     private val _sky = MutableStateFlow(SkyState())
     val sky: StateFlow<SkyState> = _sky
     private val _search = MutableStateFlow<SearchState>(SearchState.Idle)
@@ -84,7 +87,9 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
                 val radius = (range * 2.1).coerceAtLeast(40_000.0)
                 val r = withContext(Dispatchers.IO) { feeds.near(home.position, radius, SystemClock::elapsedRealtime) }
                 val now = SystemClock.elapsedRealtime()
-                _sky.update { it.copy(tracks = Track.merge(it.tracks, r.aircraft, now), source = r.source, updatedAt = now, failing = false) }
+                val heard = r.aircraft.map { SeenLog.Heard(it.hex, it.callsign, Geo.distance(home.position, it.position) <= range) }
+                val seen = withContext(Dispatchers.IO) { runCatching { seenLog.record(heard, r.grounded, System.currentTimeMillis()) }.getOrDefault(emptyMap()) }
+                _sky.update { it.copy(tracks = Track.merge(it.tracks, r.aircraft, now), seen = it.seen.filterKeys(it.tracks::containsKey) + seen, source = r.source, updatedAt = now, failing = false) }
                 failures = 0
             } catch (e: CancellationException) {
                 throw e
@@ -145,6 +150,8 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch { if (release != null) Updates.install(getApplication(), release) else Updates.check() }
     }
+
+    override fun onCleared() = seenLog.close()
 
     fun update(change: (Prefs) -> Prefs) = settings.update(change)
 

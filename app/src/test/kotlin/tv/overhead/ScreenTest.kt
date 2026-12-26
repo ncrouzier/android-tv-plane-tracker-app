@@ -48,7 +48,7 @@ class ScreenTest {
             // Demo time runs from zero; report it on the test clock.
             tracks = Track.merge(tracks, Demo.aircraft(Demo.PLACE.position, 90_000L - t * 5000).map { it.copy(positionAt = at) }, at)
         }
-        return SkyState(tracks, Demo.routes, SkyState.DEMO_SOURCE, now)
+        return SkyState(tracks, Demo.routes, source = SkyState.DEMO_SOURCE, updatedAt = now)
     }
 
     private fun start(p: Prefs, s: SkyState? = null) {
@@ -127,7 +127,7 @@ class ScreenTest {
         val calls = sightings(tracks.values, home.position, 20.0, now).mapNotNull { it.aircraft.callsign }.filter { Types.isAirlineCallsign(it) }.take(12)
         val routes = calls.associateWith { Thread.sleep(300); Routes.find(it) }
         println("LIVE ${got.source} ${got.aircraft.size} aircraft, ${routes.values.count { it != null }}/${calls.size} routes")
-        start(Prefs(place = home, mode = Mode.MAP, units = Units.IMPERIAL), SkyState(tracks, routes, got.source, now))
+        start(Prefs(place = home, mode = Mode.MAP, units = Units.IMPERIAL), SkyState(tracks, routes, got.source, now, seen = tracks.keys.associateWith { 1 }))
         // Tiles are requested as the map is drawn, and here it is only drawn when photographed.
         repeat(12) { settle(100); shoot("live-map"); Thread.sleep(400) }
         for (m in listOf(Mode.RADAR, Mode.SPOTLIGHT, Mode.BOARD)) { prefs = prefs.copy(mode = m); settle(1500); settle(1500); shoot("live-" + m.name.lowercase()) }
@@ -170,6 +170,21 @@ class ScreenTest {
         rule.onNodeWithText("Install version 1.0.42").assertIsDisplayed(); shoot("update")
         press(KeyEvent.KEYCODE_DPAD_CENTER); assertEquals(1, asked)
         updates = UpdateState.Installing(Release(42, "1.0.42", "", null)); settle(); shoot("installing")
+    }
+
+    @Test fun seenCount() {
+        val base = demoSky()
+        val tracks = base.tracks.mapValues { (_, t) -> t.copy(aircraft = t.aircraft.copy(registration = "G-TEST")) }
+        sky = base.copy(tracks = tracks, seen = tracks.keys.withIndex().associate { (i, h) -> h to if (i == 0) 14 else i })
+        prefs = Prefs(demo = true, mode = Mode.SPOTLIGHT)
+        rule.setContent { Root(prefs, sky, search, { prefs = it(prefs) }, {}, {}, {}) }
+        settle(6000); settle()
+        rule.onNodeWithText("14 times").assertIsDisplayed(); shoot("seen-spotlight")
+        for (m in listOf(Mode.RADAR, Mode.SKY, Mode.MAP, Mode.BOARD)) {
+            prefs = prefs.copy(mode = m); settle(2500); settle(2500)
+            if (m == Mode.BOARD) rule.onNodeWithText("14").assertIsDisplayed() else rule.onNodeWithText("Seen here 14 times").assertIsDisplayed()
+            shoot("seen-" + m.name.lowercase())
+        }
     }
 
     @Test fun spotlightSteps() {
