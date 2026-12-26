@@ -205,8 +205,22 @@ class ScreenTest {
 
     @Test fun mapOptions() {
         start(Prefs(demo = true, mode = Mode.MAP, zoomIndex = 3, labelSize = 2, mapStyle = MapStyle.NONE, trails = false)); settle(5000); shoot("map-zoomed")
-        prefs = prefs.copy(zoomIndex = 0, labelSize = 0, labels = LabelStyle.NAME, mapDetails = false); settle(); shoot("map-wide")
+        prefs = prefs.copy(zoomIndex = 0, labelSize = 0, labels = LabelStyle.NAME, mapBox = MapBox.NONE); settle(); shoot("map-wide")
         rule.onNodeWithText("Nearest").assertDoesNotExist()
+    }
+
+    @Test fun mapBoxMoves() {
+        val right = KeyEvent.KEYCODE_DPAD_RIGHT
+        start(Prefs(demo = true, mode = Mode.MAP)); sky = sky.copy(seen = sky.tracks.keys.associateWith { 3 })
+        press(KeyEvent.KEYCODE_DPAD_CENTER); openPage(Page.MAP); press(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, right)
+        assertEquals(MapBox.TOP_LEFT, prefs.mapBox); back(); back(); settle(6000)
+        for (b in MapBox.entries.filter { it != MapBox.NONE }) {
+            prefs = prefs.copy(mapBox = b); settle(); shoot("box-${b.name.lowercase()}")
+            val r = rule.onNodeWithText("Nearest").fetchSemanticsNode().boundsInRoot
+            assertEquals("$b", b.right, r.left > 960); assertEquals("$b", b.top, r.top < 540)
+            val clock = rule.onNodeWithText("Demo traffic, not real flights").fetchSemanticsNode().boundsInRoot
+            assertFalse("$b covers the status", r.overlaps(clock) || (b == MapBox.TOP_RIGHT && r.top < clock.bottom))
+        }
     }
 
     @Test fun drawings() {

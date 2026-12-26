@@ -30,7 +30,7 @@ fun mainMenu(p: Prefs, update: Update, go: (Page) -> Unit): List<MenuItem> {
         MenuItem("Display", p.mode.title, { d -> update { it.copy(mode = cycle(Mode.entries, it.mode, d)) } }),
         MenuItem("Range", p.rangeLabel, { d -> update { it.copy(rangeIndex = (it.rangeIndex + d).coerceIn(0, 4)) } }),
         link(Page.COLOURS, p.theme.title),
-        link(Page.MAP, "Zoom, map style, radar sweep, airports"),
+        link(Page.MAP, "Zoom, map style, info box, radar"),
         link(Page.AIRCRAFT, if (p.filtered) "Showing some aircraft only" else "Pictures, labels, trails, which to show"),
         link(Page.UNITS, setText(p.unitSet)),
         link(Page.ROTATION, if (p.rotateMinutes == 0) "Off" else rotateText(p.rotateMinutes)),
@@ -49,7 +49,7 @@ fun pageItems(page: Page, p: Prefs, update: Update): List<MenuItem> = when (page
     Page.MAP -> listOfNotNull(
         MenuItem("Map zoom", zoomText(p.mapZoom), { d -> update { it.copy(mode = Mode.MAP, zoomIndex = (it.zoomIndex + d).coerceIn(Prefs.ZOOMS.indices)) } }),
         MenuItem("Map style", p.mapStyle.title, { d -> update { it.copy(mode = Mode.MAP, mapStyle = cycle(MapStyle.entries, it.mapStyle, d)) } }),
-        toggle("Aircraft details on the map", p.mapDetails, update) { it.copy(mode = Mode.MAP, mapDetails = !it.mapDetails) },
+        MenuItem("Info box on the map", p.mapBox.title, { d -> update { it.copy(mode = Mode.MAP, mapBox = cycle(MapBox.entries, it.mapBox, d)) } }),
         toggle("Radar sweep", p.sweep, update) { it.copy(sweep = !it.sweep) },
         toggle("Airports on the radar", p.airports, update) { it.copy(airports = !it.airports) },
         MenuItem(

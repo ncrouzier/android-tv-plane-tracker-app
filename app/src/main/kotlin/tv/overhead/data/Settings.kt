@@ -48,6 +48,14 @@ enum class Theme(val title: String) {
 
 enum class MapStyle(val title: String) { DARK("Dark"), COLOUR("Color"), NONE("No map, aircraft only") }
 
+/** Where the box about the highlighted aircraft goes on the map. */
+enum class MapBox(val title: String) {
+    BOTTOM_LEFT("Bottom left"), TOP_LEFT("Top left"), TOP_RIGHT("Top right"), BOTTOM_RIGHT("Bottom right"), NONE("Hidden");
+
+    val top get() = this == TOP_LEFT || this == TOP_RIGHT
+    val right get() = this == TOP_RIGHT || this == BOTTOM_RIGHT
+}
+
 enum class LabelStyle(val title: String) { FULL("Flight and altitude"), NAME("Flight only"), NONE("Highlighted aircraft only") }
 
 enum class Traffic(val title: String) { ALL("Everything"), AIRLINES("Airlines only"), OTHER("Everything except airlines"), MILITARY("Military only") }
@@ -74,7 +82,7 @@ data class Prefs(
     val clock: Clock = Clock.AUTO,
     val zoomIndex: Int = 1,
     val mapStyle: MapStyle = MapStyle.DARK,
-    val mapDetails: Boolean = true,
+    val mapBox: MapBox = MapBox.BOTTOM_LEFT,
     val sweep: Boolean = true,
     val airports: Boolean = true,
     val trails: Boolean = true,
@@ -137,7 +145,7 @@ class Settings(private val store: SharedPreferences) {
             putString("clock", p.clock.name)
             putInt("zoom", p.zoomIndex)
             putString("mapStyle", p.mapStyle.name)
-            putBoolean("mapDetails", p.mapDetails)
+            putString("mapBox", p.mapBox.name)
             putBoolean("sweep", p.sweep)
             putBoolean("airports", p.airports)
             putBoolean("trails", p.trails)
@@ -172,7 +180,8 @@ class Settings(private val store: SharedPreferences) {
             clock = named("clock", d.clock),
             zoomIndex = store.getInt("zoom", d.zoomIndex).coerceIn(Prefs.ZOOMS.indices),
             mapStyle = named("mapStyle", d.mapStyle),
-            mapDetails = store.getBoolean("mapDetails", d.mapDetails),
+            // Up to version 1.0.9 it could only be switched off.
+            mapBox = named("mapBox", if (store.getBoolean("mapDetails", true)) d.mapBox else MapBox.NONE),
             sweep = store.getBoolean("sweep", d.sweep),
             airports = store.getBoolean("airports", d.airports),
             trails = store.getBoolean("trails", d.trails),

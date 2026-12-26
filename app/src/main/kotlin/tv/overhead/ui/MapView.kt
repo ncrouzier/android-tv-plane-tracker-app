@@ -12,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -22,6 +23,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import tv.overhead.data.Http
+import tv.overhead.data.MapBox
 import tv.overhead.data.MapStyle
 import tv.overhead.model.*
 import kotlin.math.*
@@ -63,6 +65,9 @@ class Tiles(private val scope: CoroutineScope, private val fetch: (TileKey) -> B
     }
 }
 
+/** Room for the clock and status in the top right corner. */
+private val UnderStatus = 34.dp
+
 /** Turns OpenStreetMap's daylight colours into a dim shade of the theme that suits a dark room, or only dims them. */
 private fun mapFilter(style: MapStyle, tint: Color?): ColorFilter {
     if (style == MapStyle.COLOUR) return ColorFilter.colorMatrix(ColorMatrix().apply { setToScale(0.72f, 0.72f, 0.72f, 1f) })
@@ -87,6 +92,7 @@ fun MapScreen(scene: Scene, fetch: (TileKey) -> ByteArray = { Http.get("https://
     val labels = remember { Labeller() }
     val prefs = scene.prefs
     val home = scene.home.position
+    val box = prefs.mapBox
 
     Box(Modifier.fillMaxSize()) {
         // The map only redraws when a tile arrives, not on every frame.
@@ -126,7 +132,10 @@ fun MapScreen(scene: Scene, fetch: (TileKey) -> ByteArray = { Http.get("https://
 
             val shown = scene.all(now.value)
             labels.begin(shown)
-            if (prefs.mapDetails) labels.reserve(Rect(0f, size.height - 235.dp.toPx(), 390.dp.toPx(), size.height)) // the summary panel
+            if (box != MapBox.NONE) {
+                val w = 390.dp.toPx(); val h = (if (box == MapBox.TOP_RIGHT) 256.dp + UnderStatus else 256.dp).toPx()
+                labels.reserve(Rect(Offset(if (box.right) size.width - w else 0f, if (box.top) 0f else size.height - h), Size(w, h)))
+            }
             val bounds = Rect(Offset(SafeX.toPx() / 2, 56.dp.toPx()), Offset(size.width - SafeX.toPx() / 2, size.height - 30.dp.toPx()))
             labels.reserve(Rect(center, 8.dp.toPx()))
             labels.reserve(rangeText)
@@ -141,14 +150,15 @@ fun MapScreen(scene: Scene, fetch: (TileKey) -> ByteArray = { Http.get("https://
             }
             aircraftWithLabels(marks, focus?.aircraft?.hex, measurer, labels, bounds, prefs, backdrop = true)
         }
-        if (prefs.mapDetails) NearestSummary(
+        if (box != MapBox.NONE) NearestSummary(
             scene, focus,
-            Modifier.align(Alignment.BottomStart).padding(start = SafeX - 16.dp, bottom = SafeY).width(330.dp)
+            Modifier.align(if (box.top) (if (box.right) Alignment.TopEnd else Alignment.TopStart) else if (box.right) Alignment.BottomEnd else Alignment.BottomStart)
+                .padding(horizontal = SafeX - 16.dp, vertical = SafeY).padding(top = if (box == MapBox.TOP_RIGHT) UnderStatus else 0.dp).width(330.dp)
                 .background(Ink.black.copy(alpha = 0.82f), RoundedCornerShape(6.dp)).padding(horizontal = 16.dp, vertical = 12.dp),
         )
         if (prefs.mapStyle != MapStyle.NONE) Label(
             "© OpenStreetMap contributors", Type.small,
-            Modifier.align(Alignment.BottomEnd).padding(end = SafeX - 16.dp, bottom = SafeY)
+            Modifier.align(if (box == MapBox.BOTTOM_RIGHT) Alignment.BottomStart else Alignment.BottomEnd).padding(horizontal = SafeX - 16.dp, vertical = SafeY)
                 .background(Ink.black.copy(alpha = 0.7f)).padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }

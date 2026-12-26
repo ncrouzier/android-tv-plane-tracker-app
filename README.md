@@ -37,7 +37,7 @@ only if:
 Press OK for the menu:
 
 - **Colors:** six themes, and dimming after sunset
-- **Map and radar:** map zoom and style, radar sweep, airports, and the direction you face
+- **Map and radar:** map zoom and style, where the info box goes, radar sweep, airports, and the direction you face
 - **Aircraft:** which to show, a minimum altitude, labels, sizes and trails
 - **Units:** a ready-made set, or altitude, speed and distance separately
 - **Automatic display:** how often to change, and which displays to include
