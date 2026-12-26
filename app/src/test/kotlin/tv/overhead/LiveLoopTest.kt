@@ -48,6 +48,13 @@ class LiveLoopTest {
         }
         println("LIVE find ${known.registration}: ${(found as? FindState.Found)?.aircraft?.map { it.label } ?: found}")
         assertTrue(found is FindState.Found)
+        for (q in listOf("ryanair dublin", "ryanairr to dublin", "zzyzzx")) {
+            model.findFlight(q)
+            withTimeoutOrNull(25_000) { while (model.find.value is FindState.Busy) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); kotlinx.coroutines.delay(100) } }
+            val f = model.find.value
+            println("LIVE typed $q: ${(f as? FindState.Found)?.let { "${it.total}, ${it.routes.values.firstOrNull()}" } ?: f}")
+            assertTrue(q, if (q == "zzyzzx") f is FindState.Message else f is FindState.Found && f.routes.values.all { "(DUB)" in it })
+        }
         model.adopt((found as FindState.Found).aircraft[0])
         assertTrue(known.hex in model.sky.value.tracks)
         val moved = withTimeoutOrNull(30_000) { model.sky.first { (it.history?.fixes?.size ?: 0) >= 3 } }

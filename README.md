@@ -40,7 +40,10 @@ on the TV. Single flights are kept for a year, counts for good. Demo traffic is 
 
 Press Menu, or OK while no aircraft is selected:
 
-- **Find a flight:** by flight number (BA178), radio callsign (BAW178) or registration (G-VIIH), anywhere in the world
+- **Find a flight:** anywhere in the world, by airline (easyJet), airline and city (British Airways New York, or Delta from
+  Paris to Atlanta), flight number (BA178, or British Airways 178), radio callsign (BAW178) or registration (G-VIIH).
+  Small typing mistakes are forgiven. Airline searches cover flights in the published lists of routes. Anything else, such
+  as an aircraft type, is looked for among the traffic on screen
 - **Logbook:** what has flown over: totals, the most frequent visitors, the most common and the rarest types, the busiest hours, and the latest
   flights. Left and right change page
 - **Colors:** six themes, and dimming after sunset
@@ -137,7 +140,7 @@ A local release build uses the debug key unless `SIGNING_KEY_FILE` (the `.p12` f
 | Photos of the exact aircraft | airport-data.com, by transponder address, then registration. Photos of a different registration or type are refused |
 | Drawings of aircraft types | Plane Watch silhouettes (bundled, CC BY-NC-SA 4.0) |
 | Updates | GitHub releases |
-| Airports on the radar | OurAirports (bundled, public domain) |
+| Airports on the radar, and towns in flight search | OurAirports (bundled, public domain) |
 
 None needs a key. They are run for personal, non-commercial use, so check each one's terms before publishing or
 selling the app. Positions come from volunteers' receivers, so coverage varies, and some aircraft are not shown.

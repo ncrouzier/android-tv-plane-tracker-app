@@ -60,7 +60,10 @@ sealed interface FindState {
     data object Idle : FindState
     data object Busy : FindState
     data class Message(val text: String) : FindState
-    data class Found(val aircraft: List<Aircraft>) : FindState
+    /** [routes] by address, where known. [total] can be more than are listed. */
+    data class Found(val aircraft: List<Aircraft>, val routes: Map<String, String> = emptyMap(), val total: Int = aircraft.size) : FindState
+
+    companion object { const val MOST = 40 }
 }
 
 /** The aircraft picked with the remote, and whether the map stays centred on it. */
@@ -83,6 +86,7 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
     private val _find = MutableStateFlow<FindState>(FindState.Idle)
     val find: StateFlow<FindState> = _find
     private var findJob: Job? = null
+    private val flightSearch by lazy { FlightSearch(feeds, app.assets.open("towns.txt").bufferedReader().useLines(Town::read)) }
     private val pasts = HashMap<String, Pair<Long, List<Fix>>>()
     private var updatesCheckedAt: Long? = null
     private val _logbook = MutableStateFlow<Logbook?>(null)
@@ -194,33 +198,87 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
         findJob?.cancel()
         val q = Flights.tidy(query)
         if (q.isEmpty()) { _find.value = FindState.Idle; return }
-        val plain = q.replace("-", "")
-        fun String?.has() = this != null && plain in replace("-", "").uppercase()
-        val here = _sky.value.let { s -> s.tracks.values.map { it.aircraft }.filter { it.callsign.has() || it.registration.has() || s.routes[it.callsign]?.flightNumber.has() } }
-        if (here.isNotEmpty()) { _find.value = FindState.Found(here.sortedBy { it.label.length }.take(6)); return }
-        if (settings.prefs.value.demo) { _find.value = FindState.Message("Only the demo traffic can be searched now. Turn demo traffic off to search real flights."); return }
+        val home = settings.prefs.value.home.position
+        val coded = q.any { it.isDigit() } || '-' in q
+        if (coded) shown { it.callsign.holds(q) || it.registration.holds(q) || _sky.value.routes[it.callsign]?.flightNumber.holds(q) }?.let { _find.value = it; return }
+        if (settings.prefs.value.demo) {
+            _find.value = mentioned(query) ?: FindState.Message("Only the demo traffic can be searched now. Turn demo traffic off to search real flights.")
+            return
+        }
         _find.value = FindState.Busy
         findJob = viewModelScope.launch {
             _find.value = try {
-                withContext(Dispatchers.IO) {
-                    var onGround = false
-                    for ((by, value) in Flights.asks(q, Flights::operators)) {
-                        val r = feeds.find(by, value, SystemClock::elapsedRealtime)
-                        if (r.aircraft.isNotEmpty()) return@withContext FindState.Found(r.aircraft.take(6))
-                        onGround = onGround || r.grounded.isNotEmpty()
-                        ensureActive()
-                    }
-                    FindState.Message(
-                        if (onGround) "$q is on the ground at the moment."
-                        else "$q was not found. It may not be in the air, or no receiver can hear it. Some flights also use a different code on the radio from the one on the ticket: the registration, if you know it, always works.",
-                    )
-                }
+                withContext(Dispatchers.IO) { search(query, q, home) { ensureActive() } }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 FindState.Message("Couldn’t reach the flight-data services. Try again in a minute.")
             }
         }
+    }
+
+    private fun String?.holds(q: String) = this != null && q.replace("-", "") in replace("-", "").uppercase()
+
+    /** Aircraft already on screen that fit. */
+    private fun shown(fits: (Aircraft) -> Boolean): FindState.Found? {
+        val s = _sky.value
+        val list = s.tracks.values.map { it.aircraft }.filter(fits).ifEmpty { return null }
+        val home = settings.prefs.value.home.position
+        return FindState.Found(
+            list.sortedBy { Geo.distance(home, it.position) }.take(FindState.MOST),
+            list.mapNotNull { a -> s.routes[a.callsign]?.let { a.hex to "${it.from.city} (${it.from.code}) to ${it.to.city} (${it.to.code})" } }.toMap(),
+            list.size,
+        )
+    }
+
+    private fun mentioned(query: String) = shown { FlightSearch.mentions(query, it, Types.airline(it.callsign), _sky.value.routes[it.callsign]) }
+
+    /** From the most certain reading of what was typed to the least. */
+    private fun search(query: String, q: String, home: LatLon, check: () -> Unit): FindState {
+        val finder = flightSearch
+        val ask = finder.understand(query)
+        var grounded = 0
+        fun byName(): FindState? {
+            val r = finder.run(ask!!, home, SystemClock::elapsedRealtime, check)
+            grounded += r.grounded
+            // Those on screen include any that are missing from the published routes.
+            val codes = ask.airlines.map { it.code }
+            val open = ask.number == null && ask.from == null && ask.to == null && ask.either == null
+            val also = if (open) _sky.value.tracks.values.map { it.aircraft }.filter { a -> Types.isAirlineCallsign(a.callsign) && a.callsign!!.take(3) in codes && r.aircraft.none { it.hex == a.hex } } else emptyList()
+            val all = (r.aircraft + also).sortedBy { Geo.distance(home, it.position) }
+            return if (all.isEmpty()) null else FindState.Found(all.take(FindState.MOST), r.routes, all.size)
+        }
+        fun byCode(): FindState? {
+            for ((by, value) in Flights.asks(q, Flights::operators)) {
+                val r = feeds.find(by, value, SystemClock::elapsedRealtime)
+                if (r.aircraft.isNotEmpty()) return FindState.Found(r.aircraft.take(FindState.MOST))
+                grounded += r.grounded.size
+                check()
+            }
+            return null
+        }
+        val oneWord = !query.trim().contains(' ')
+        // "BA 178" is a flight number, whatever else it could mean. "British Airways 178" is not.
+        val code = oneWord || Flights.looksLikeOne(q)
+        val steps = when {
+            code && q.any { it.isDigit() } -> listOf(::byCode)
+            ask == null -> if (code) listOf(::byCode) else emptyList()
+            ask.fuzzy && code -> listOf(::byCode, ::byName)
+            else -> listOf(::byName)
+        }
+        for (step in steps) step()?.let { return it }
+        mentioned(query)?.let { return it }
+        val name = query.trim()
+        val airline = ask?.airlines?.firstOrNull()?.name
+        return FindState.Message(
+            when {
+                grounded == 1 -> "$name is on the ground at the moment."
+                grounded > 1 -> "None in the air at the moment. $grounded are on the ground."
+                airline != null && ask.number == null -> "No $airline flight like that can be heard at the moment. There may be none in the air, or the route may not be in the published lists."
+                q.none { it.isDigit() } -> "No airline or aircraft was found for “$name”. For a city, add an airline: British Airways New York."
+                else -> "$name was not found. It may not be in the air, or no receiver can hear it. Some flights use a different code on the radio from the one on the ticket: try the airline and the city instead."
+            },
+        )
     }
 
     /** Starts watching an aircraft that a search found, which may be far outside the usual circle. */

@@ -12,6 +12,8 @@ import tv.overhead.model.*
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
 class FlightTest {
+    @org.junit.Before fun forget() = Standing.forget()
+
     private fun point(t: Int, lat: Double, lon: Double, alt: Any, flags: Int = 0) = "[$t,$lat,$lon,$alt,400,90,$flags,0,null,\"adsb_icao\",null,null,null,null]"
     private fun trace(vararg p: String) = """{"icao":"4005c0","timestamp":1730000000.5,"trace":[${p.joinToString(",")}]}"""
 
@@ -137,5 +139,61 @@ class FlightTest {
         assertEquals(b, arc.last()); assertTrue(arc.maxOf { it.lat } > 52.0) // it passes north of both ends
         assertEquals(Geo.distance(a, b), (listOf(a) + arc).zipWithNext().sumOf { (p, q) -> Geo.distance(p, q) }, 100.0)
         assertEquals(listOf(b), Geo.arc(LatLon(51.4, -0.5), b))
+    }
+
+    private val towns by lazy { java.io.File("src/main/assets/towns.txt").useLines(block = Town::read) }
+    private val published = mapOf(
+        "airlines/schema-01/airlines.csv" to "Code,Name,ICAO,IATA,P,C\nBAW,British Airways,BAW,BA,,\nSHT,British Airways Shuttle,SHT,BA,,\nEZY,easyJet,EZY,U2,,\nEJU,easyJet Europe,EJU,EC,,\nDAL,Delta Air Lines,DAL,DL,,\nAFR,Air France,AFR,AF,,\nACA,Air Canada,ACA,AC,,\nSIA,Singapore Airlines,SIA,SQ,,\nKLM,KLM Royal Dutch Airlines,KLM,KL,,\nDLH,Lufthansa,DLH,LH,,\nRYR,Ryanair,RYR,FR,,\n1B,Abacus,,1B,,\n",
+        "routes/schema-01/B/BAW-all.csv" to "h\nBAW178,BAW,178,BAW,KJFK-EGLL\nBAW177,BAW,177,BAW,EGLL-KJFK\nBAW185,BAW,185,BAW,EGLL-KEWR\nBAW15,BAW,15,BAW,EGLL-WSSS-YSSY\nBAW308,BAW,308,BAW,EGLL-LFPG",
+        "routes/schema-01/R/RYR-0.csv" to "h\nRYR01,RYR,01,RYR,EGSS-EIDW", "routes/schema-01/R/RYR-1.csv" to "h\nRYR1,RYR,1,RYR,EIDW-EGSS",
+    )
+    private val asks = ArrayList<String>()
+    private fun finder() = FlightSearch(Feeds(0) { u -> asks += u.substringAfterLast('/'); """{"ac":[${u.substringAfterLast('/').split(',').mapIndexed { i, c -> """{"hex":"40000$i","flight":"$c","lat":5${i % 9},"lon":0,"alt_baro":${if (c == "BAW308") "\"ground\"" else "9000"}}""" }.joinToString(",")}]}""" }, towns) { u ->
+        published.entries.firstOrNull { u.endsWith(it.key) }?.value ?: throw HttpException(404)
+    }
+    private fun List<Town>.name() = listOf("JFK", "LHR", "CDG").find { c -> any { it.iata == c } } ?: first().iata
+    private fun ask(q: String) = finder().understand(q)?.let { a -> a.airlines.joinToString("+") { it.code } + listOf("number" to a.number, "from" to a.from?.name(), "to" to a.to?.name(), "either" to a.either?.name()).filter { it.second != null }.joinToString("") { " ${it.first} ${it.second}" } }
+
+    @Test fun understandsAirlinesAndCities() {
+        for ((typed, meant) in listOf(
+            "British Airways" to "BAW+SHT", "british airways new york" to "BAW+SHT either JFK", "New York British Airways" to "BAW+SHT either JFK",
+            "flights to New York British Airways" to "BAW+SHT to JFK", "British Airways to New York" to "BAW+SHT to JFK", "british airways flight from london to new york" to "BAW+SHT from LHR to JFK",
+            "British Airways London to New York" to "BAW+SHT from LHR to JFK", "easy jet" to "EZY+EJU", "easyjet paris" to "EZY+EJU either CDG",
+            "delta" to "DAL", "Delta Airlines Atlanta" to "DAL either ATL", "Air France Nice" to "AFR either NCE", "air canada" to "ACA", "klm" to "KLM", "singapore airlines" to "SIA",
+            "lufthansa Zürich" to "DLH either ZRH", "lufthanza" to "DLH", "ryan air dublin" to "RYR either DUB", "Brittish Airways" to "BAW+SHT",
+            "british airways 178" to "BAW+SHT number 178", "ba 178" to "BAW+SHT number 178", "ba jfk" to "BAW+SHT either JFK", "klm heathrow" to "KLM either LHR",
+            "airlines" to null, "GVIIH" to null, "paris" to null, "" to null,
+        )) assertEquals(typed, meant, ask(typed))
+        assertTrue(finder().understand("lufthanza")!!.fuzzy); assertFalse(finder().understand("lufthansa")!!.fuzzy)
+        assertTrue(finder().understand("ba new york")!!.either!!.map { it.iata }.containsAll(listOf("JFK", "LGA", "EWR")))
+        assertEquals(listOf("LHR"), finder().understand("ba heathrow")!!.either!!.map { it.iata })
+    }
+
+    @Test fun asksForTheFlightsOnThoseRoutes() {
+        fun run(q: String): FlightSearch.Found { asks.clear(); val f = finder(); return f.run(f.understand(q)!!, LatLon(51.0, 0.0), { 0 }) }
+        assertEquals(setOf("BAW178", "BAW177", "BAW185"), run("british airways new york").aircraft.map { it.callsign }.toSet())
+        assertEquals(listOf("BAW177,BAW185"), run("ba to new york").run { asks.toList() })
+        assertEquals(listOf("BAW15"), run("ba singapore to sydney").run { asks.toList() }); assertEquals(listOf("BAW15"), run("ba london to sydney").run { asks.toList() })
+        assertTrue(run("ba to london").routes.values.single() == "New York (JFK) to London (LHR)")
+        run("ba paris").let { assertTrue(it.aircraft.isEmpty()); assertEquals(1, it.grounded) }
+        assertEquals(listOf("BAW178,SHT178"), run("british airways 178").run { asks.toList() })
+        assertEquals(listOf("RYR01,RYR1"), run("ryanair").run { asks.toList() }); assertTrue(run("klm").aircraft.isEmpty())
+    }
+
+    @Test fun findsTrafficOnScreenByAnyWord() {
+        val a = plane(0).copy(callsign = "BAW178", type = "B77W"); val r = Demo.routes["BAW178"]
+        for (q in listOf("british", "boeing 777", "new york", "to london", "b77", "ba178", "British Airways New York")) assertTrue(q, FlightSearch.mentions(q, a, "British Airways", r))
+        for (q in listOf("airbus", "paris", "", "to")) assertFalse(q, FlightSearch.mentions(q, a, "British Airways", r))
+        assertTrue(FlightSearch.close("lufthnasa", "lufthansa")); assertFalse(FlightSearch.close("klm", "kln")); assertFalse(FlightSearch.close("delta", "volta"))
+    }
+
+    @Test fun liveSearch() {
+        org.junit.Assume.assumeTrue(System.getenv("OVERHEAD_LIVE") == "1")
+        Standing.forget(); val f = FlightSearch(Feeds(), towns)
+        for (q in listOf("ryanair dublin", "united newark", "delta to atlanta", "british airways", "air france new york")) {
+            val t = System.nanoTime(); val ask = f.understand(q); val r = f.run(ask!!, LatLon(51.5, -0.1), { 0 })
+            println("LIVE search $q: ${ask.airlines.map { it.code }}, ${r.aircraft.size} flying, ${r.grounded} on the ground, ${(System.nanoTime() - t) / 1_000_000} ms, ${r.aircraft.take(2).map { it.label + " " + r.routes[it.hex] }}")
+        }
+        Standing.forget()
     }
 }

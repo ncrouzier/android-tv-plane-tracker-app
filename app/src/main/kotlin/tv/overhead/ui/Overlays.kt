@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -175,19 +177,27 @@ fun FindFlight(state: FindState, onFind: (String) -> Unit, onClose: () -> Unit, 
     Row(modifier.fillMaxSize().background(Ink.black).padding(horizontal = SafeX, vertical = 48.dp), horizontalArrangement = Arrangement.spacedBy(44.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Label("Find a flight", Type.title.copy(fontSize = Type.title.fontSize * 1.2f))
-            Label("The map goes to it and follows it, wherever in the world it is.", Type.body, Modifier.padding(bottom = 12.dp), Ink.dim, maxLines = 2)
-            Box(Modifier.focusRequester(first)) { SearchField(query, "Flight or registration", { query = it }) { keyboard?.hide(); onFind(query) } }
+            Label("Anywhere in the world. The map goes to the one you choose and follows it.", Type.body, Modifier.padding(bottom = 12.dp), Ink.dim, maxLines = 2)
+            Box(Modifier.focusRequester(first)) { SearchField(query, "Flight, airline, city", { query = it }) { keyboard?.hide(); onFind(query) } }
             Choice("Search", null, Modifier) { onFind(query) }
             Choice("Close", null, Modifier, onClose)
-            Label("For example BA178, BAW178 or G-VIIH.", Type.small, Modifier.padding(top = 4.dp))
+            Label("For example:", Type.small, Modifier.padding(top = 4.dp))
+            for (e in listOf("British Airways New York", "easyJet from Paris to Nice", "Delta 178, or DL178", "G-VIIH (a registration)")) Label(e, Type.small, color = Ink.text)
         }
-        Column(Modifier.weight(1f).padding(top = 92.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val list = rememberScrollState()
+        LaunchedEffect(state) { list.scrollTo(0) }
+        Column(Modifier.weight(1f).verticalScroll(list), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when (state) {
                 FindState.Idle -> {}
-                FindState.Busy -> Label("Searching…", Type.body, color = Ink.dim)
+                FindState.Busy -> Label("Searching… A big airline can take up to 20 seconds.", Type.body, color = Ink.dim, maxLines = 2)
                 is FindState.Message -> Label(state.text, Type.body, color = Ink.amber, maxLines = 7)
-                is FindState.Found -> state.aircraft.forEachIndexed { i, a ->
-                    Choice(a.label, listOfNotNull(Types.airline(a.callsign), a.typeName, a.registration).distinct().joinToString(", "), if (i == 0) Modifier.focusRequester(results) else Modifier) { onPick(a) }
+                is FindState.Found -> Label(when { state.total == 1 -> "1 found"; state.total > state.aircraft.size -> "${state.total} found, the nearest ${state.aircraft.size}:"; else -> "${state.total} found, nearest first" }, Type.small)
+            }
+            if (state is FindState.Found) {
+                state.aircraft.forEachIndexed { i, a ->
+                    val what = listOfNotNull(a.typeName, a.registration).joinToString(", ")
+                    val route = state.routes[a.hex]
+                    Choice(if (route == null) a.label else "${a.label}, ${a.typeName ?: "type not known"}", route ?: listOfNotNull(Types.airline(a.callsign), what.ifEmpty { null }).joinToString(", "), if (i == 0) Modifier.focusRequester(results) else Modifier) { onPick(a) }
                 }
             }
         }

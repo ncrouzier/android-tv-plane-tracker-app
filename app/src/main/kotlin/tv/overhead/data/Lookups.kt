@@ -81,6 +81,34 @@ object Standing {
         return out + cell.toString()
     }
 
+    private var airlines: List<FlightSearch.Airline>? = null
+
+    /** For tests, which each bring their own files. */
+    internal fun forget() { airlines = null; synchronized(files) { files.clear() } }
+
+    /** Every airline that has a code used on the radio. */
+    fun airlines(fetch: (String) -> String): List<FlightSearch.Airline> = airlines
+        ?: file("airlines/schema-01/airlines.csv", fetch).lineSequence().drop(1).map { cells(it.trim()) }
+            .filter { it.size > 3 && it[2].length == 3 }.map { FlightSearch.Airline(it[2], it[3], it[1]) }.toList()
+            .also { if (it.isNotEmpty()) airlines = it }
+
+    /** The callsigns that an airline publishes, each with the airports it calls at. */
+    fun routes(airline: String, fetch: (String) -> String): List<Pair<String, List<String>>> {
+        val folder = "routes/schema-01/${airline[0]}"
+        val whole = file("$folder/$airline-all.csv", fetch)
+        // The biggest are too long to be worth remembering.
+        val parts = if (whole.isNotEmpty()) sequenceOf(whole) else ('0'..'9').asSequence().map { d -> Routes.missing("") { fetch("$BASE/$folder/$airline-$d.csv") } }.takeWhileFound()
+        return parts.flatMap { it.lineSequence().drop(1) }.map { it.trim().split(',') }.filter { it.size > 4 }.map { it[0] to it[4].split('-') }.toList()
+    }
+
+    /** An airline without a file for 1 has none for the other digits either. */
+    private fun Sequence<String>.takeWhileFound() = sequence {
+        for ((i, s) in this@takeWhileFound.withIndex()) {
+            if (i == 1 && s.isEmpty()) break
+            yield(s)
+        }
+    }
+
     fun route(callsign: String, at: LatLon?, track: Double?, fetch: (String) -> String): Route? {
         val airline = callsign.take(3)
         val folder = "routes/schema-01/${airline[0]}"
@@ -110,6 +138,8 @@ object Flights {
     private val hex = Regex("[0-9A-F]{6}")
 
     fun tidy(query: String) = query.uppercase().filter { it.isLetterOrDigit() || it == '-' }
+
+    fun looksLikeOne(tidied: String) = tidied.replace("-", "").let { icao.matches(it) || iata.matches(it) }
 
     /** [operators] turns a two-letter airline code into the three-letter ones used on the radio. */
     fun asks(query: String, operators: (String) -> List<String>): List<Pair<Feeds.By, String>> {

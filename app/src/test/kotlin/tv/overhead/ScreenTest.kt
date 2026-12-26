@@ -310,7 +310,10 @@ class ScreenTest {
         repeat(mainMenu(prefs, {}, go = {}).indexOfFirst { it.name == "Find a flight" }) { press(down) }; press(ok)
         rule.onNode(hasSetTextAction()).assertIsFocused().performTextInput("ba178"); press(down, ok); assertEquals("ba178", asked)
         val a = Demo.aircraft(LatLon(35.0, -150.0), 0)[0].copy(hex = "777777", callsign = "BAW9", registration = "G-VIIH", positionAt = SystemClock.elapsedRealtime())
-        find = FindState.Found(listOf(a, a.copy(hex = "2", callsign = "BAW10"))); settle(); shoot("find"); press(ok); settle()
+        find = FindState.Busy; settle()
+        find = FindState.Found(List(40) { a.copy(hex = if (it == 0) a.hex else "$it", callsign = "BAW${9 + it}") }, (1..39).associate { "$it" to "New York (JFK) to London (LHR)" }, 63); settle(); shoot("find")
+        repeat(20) { press(down) }; rule.onNodeWithText("BAW29", substring = true).assertIsDisplayed(); shoot("find-scrolled"); repeat(20) { press(up) }
+        press(ok); settle()
         assertEquals(a, found); assertEquals(Mode.MAP, prefs.mode); assertEquals(Watch("777777", true), watched); shoot("find-followed")
         rule.onNodeWithText("Below the horizon", substring = true).assertIsDisplayed()
         press(up); assertEquals(true, watched!!.follow) // the buttons work again
