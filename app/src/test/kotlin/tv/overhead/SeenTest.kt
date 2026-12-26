@@ -51,5 +51,17 @@ class SeenTest {
     }
     @Test fun ignoresMadeUpAddresses() = assertTrue(log.record(listOf(SeenLog.Heard("~2a4f11", "X", true)), emptyList(), now).isEmpty())
 
-
+    @Test fun picksTheNewestOutsidePhotoOfTheExactAircraft() {
+        fun page(title: String, date: String, w: Int = 3000) = """{"title":"File:$title","imageinfo":[{"width":$w,"height":2000,"mime":"image/jpeg","thumburl":"https://t/$date",
+            "extmetadata":{"Artist":{"value":"<a href='x'>Ann &amp; Bo</a>"},"LicenseShortName":{"value":"CC BY 2.0"},"DateTimeOriginal":{"value":"$date 10:00"}}}]}"""
+        val json = """{"query":{"pages":[${listOf(page("BA G-EUYF old.jpg", "2012-01-01"), page("G-EUYF new.jpg", "2022-01-01"), page("G-EUYF cockpit.jpg", "2024-01-01"),
+            page("G-EUYFX.jpg", "2025-01-01"), page("G-EUYF tall.jpg", "2025-02-02", 1000)).joinToString()}]}}"""
+        val f = Photos.parse(json, "G-EUYF", "Airbus A320")!!
+        assertEquals("https://t/2022-01-01", f.url); assertEquals("Photo: Ann & Bo, CC BY 2.0, Wikimedia Commons", f.credit)
+        assertNull(Photos.parse("""{"batchcomplete":true}""", "G-EUYF", null))
+        assertTrue(Photos.otherAircraft("Cessna 172", "Morris Air Boeing 737-3A4; N677AA"))
+        assertTrue(Photos.otherAircraft("Boeing 787-8", "Boeing 737 N1"))
+        assertFalse(Photos.otherAircraft("Airbus A321neo", "Airbus A321-251NX, G-NEOS"))
+        assertFalse(Photos.otherAircraft("Airbus A350-900", "B-18901 (30008404506).jpg"))
+    }
 }

@@ -5,6 +5,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.min
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import tv.overhead.data.Photo
+import tv.overhead.data.Photos
 import tv.overhead.data.seenPhrase
 import tv.overhead.SkyState
 import tv.overhead.data.Prefs
@@ -39,6 +48,41 @@ fun lookPhrase(s: Sighting, facing: Int?): String {
         else -> "ahead and to the left"
     }
     return if (up < 5) "Look $where, low on the horizon" else "Look $where, ${up.toInt()}° up"
+}
+
+val LocalPhotos = staticCompositionLocalOf<suspend (Aircraft) -> Photo?> { Photos::of }
+
+/** A picture of this very aircraft, once it has loaded, or null if there is none. */
+@Composable
+fun rememberPhoto(a: Aircraft?): Photo? {
+    val load = LocalPhotos.current
+    var photo by remember(a?.hex) { mutableStateOf<Photo?>(null) }
+    LaunchedEffect(a?.hex, a?.registration) {
+        if (a?.registration == null) return@LaunchedEffect
+        delay(1200) // not worth asking about an aircraft that is only passed by
+        while (photo == null) {
+            try {
+                photo = load(a)
+                break
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                delay(60_000)
+            }
+        }
+    }
+    return photo
+}
+
+/** The whole picture at its own shape, with the credit that its licence asks for. */
+@Composable
+fun PhotoFrame(photo: Photo, maxWidth: Dp, maxHeight: Dp, modifier: Modifier = Modifier) {
+    val ratio = photo.image.width.toFloat() / photo.image.height
+    val width = min(maxWidth, maxHeight * ratio)
+    Column(modifier) {
+        Image(photo.image, null, Modifier.size(width, width / ratio).clip(RoundedCornerShape(6.dp)))
+        Label(photo.credit, Type.small.copy(fontSize = Type.small.fontSize * 0.8f), Modifier.widthIn(max = maxWidth).padding(top = 3.dp))
+    }
 }
 
 /** The operator, with the ticket number passengers know (BA178) when it can be told from the callsign. */

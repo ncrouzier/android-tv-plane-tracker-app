@@ -37,12 +37,14 @@ fun RadarScreen(scene: Scene) {
     val nearest = remember { Nearest() }
     val list = scene.near(second)
     val focus = nearest.of(list)
+    val photo = rememberPhoto(focus?.aircraft)
     Row(Modifier.fillMaxSize().padding(horizontal = SafeX)) {
         Scope(scene, focus?.aircraft?.hex, Modifier.fillMaxHeight().padding(vertical = 10.dp).aspectRatio(1f))
         Column(Modifier.padding(start = 28.dp, top = 74.dp, bottom = 30.dp).fillMaxHeight()) {
             NearestSummary(scene, focus)
-            Spacer(Modifier.height(22.dp))
-            TrafficList(scene, list.filter { it !== focus }.take(6), Modifier.weight(1f).clipToBounds())
+            if (photo != null) PhotoFrame(photo, 320.dp, 112.dp, Modifier.padding(top = 10.dp))
+            Spacer(Modifier.height(if (photo != null) 10.dp else 22.dp))
+            TrafficList(scene, list.filter { it !== focus }.take(if (photo != null) 3 else 6), Modifier.weight(1f).clipToBounds())
         }
     }
 }

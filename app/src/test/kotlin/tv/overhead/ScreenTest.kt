@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import org.junit.Assert.*
@@ -18,6 +19,7 @@ import org.robolectric.annotation.GraphicsMode
 import tv.overhead.data.*
 import tv.overhead.model.*
 import tv.overhead.ui.*
+import kotlinx.coroutines.runBlocking
 import java.io.File
 
 /** Drives the real UI with remote-control keys. Pictures go to app/build/screens. */
@@ -128,6 +130,13 @@ class ScreenTest {
         val routes = calls.associateWith { Thread.sleep(300); Routes.find(it) }
         println("LIVE ${got.source} ${got.aircraft.size} aircraft, ${routes.values.count { it != null }}/${calls.size} routes")
         start(Prefs(place = home, mode = Mode.MAP, units = Units.IMPERIAL), SkyState(tracks, routes, got.source, now, seen = tracks.keys.associateWith { 1 }))
+        runBlocking {
+            for (a in sightings(tracks.values, home.position, 20.0, now).map { it.aircraft }.filter { it.registration != null }.take(6)) {
+                val p = runCatching { Photos.of(a) }
+                println("LIVE photo ${a.registration} ${a.type}: ${p.fold({ it?.let { "${it.image.width}x${it.image.height} ${it.credit}" } ?: "none" }, { "$it" })}")
+                kotlinx.coroutines.delay(1500)
+            }
+        }
         // Tiles are requested as the map is drawn, and here it is only drawn when photographed.
         repeat(12) { settle(100); shoot("live-map"); Thread.sleep(400) }
         for (m in listOf(Mode.RADAR, Mode.SPOTLIGHT, Mode.BOARD)) { prefs = prefs.copy(mode = m); settle(1500); settle(1500); shoot("live-" + m.name.lowercase()) }
@@ -172,18 +181,20 @@ class ScreenTest {
         updates = UpdateState.Installing(Release(42, "1.0.42", "", null)); settle(); shoot("installing")
     }
 
-    @Test fun seenCount() {
+    @Test fun photoAndCount() {
         val base = demoSky()
         val tracks = base.tracks.mapValues { (_, t) -> t.copy(aircraft = t.aircraft.copy(registration = "G-TEST")) }
         sky = base.copy(tracks = tracks, seen = tracks.keys.withIndex().associate { (i, h) -> h to if (i == 0) 14 else i })
+        val b = Bitmap.createBitmap(640, 420, Bitmap.Config.ARGB_8888); b.eraseColor(0xFF7FA8C9.toInt())
+        val photo = Photo(b.asImageBitmap(), "Photo: A. Photographer, CC BY-SA 4.0, Wikimedia Commons")
         prefs = Prefs(demo = true, mode = Mode.SPOTLIGHT)
-        rule.setContent { Root(prefs, sky, search, { prefs = it(prefs) }, {}, {}, {}) }
+        rule.setContent { CompositionLocalProvider(LocalPhotos provides { photo }) { Root(prefs, sky, search, { prefs = it(prefs) }, {}, {}, {}) } }
         settle(6000); settle()
-        rule.onNodeWithText("14 times").assertIsDisplayed(); shoot("seen-spotlight")
+        rule.onNodeWithText("14 times").assertIsDisplayed(); rule.onNodeWithText("Photo: A.", substring = true).assertIsDisplayed(); shoot("photo-spotlight")
         for (m in listOf(Mode.RADAR, Mode.SKY, Mode.MAP, Mode.BOARD)) {
             prefs = prefs.copy(mode = m); settle(2500); settle(2500)
             if (m == Mode.BOARD) rule.onNodeWithText("14").assertIsDisplayed() else rule.onNodeWithText("Seen here 14 times").assertIsDisplayed()
-            shoot("seen-" + m.name.lowercase())
+            shoot("photo-" + m.name.lowercase())
         }
     }
 

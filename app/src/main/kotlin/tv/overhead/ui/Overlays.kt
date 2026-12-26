@@ -131,7 +131,7 @@ fun Menu(items: List<MenuItem>, selected: Int, modifier: Modifier = Modifier) {
             }
         }
         Spacer(Modifier.weight(1f))
-        Label("Flight data: adsb.lol, adsb.fi. Routes: adsbdb. Place search: Open-Meteo.", Type.small, Modifier.padding(start = 12.dp, bottom = SafeY), maxLines = 3)
+        Label("Flight data: adsb.lol, adsb.fi. Routes: adsbdb. Place search: Open-Meteo. Photos: Wikimedia Commons.", Type.small, Modifier.padding(start = 12.dp, bottom = SafeY), maxLines = 3)
     }
 }
 
@@ -155,7 +155,7 @@ fun Setup(
             SearchField(query, { query = it }) { keyboard?.hide(); onSearch(query) }
             Choice("Try it with demo traffic", null, Modifier, onDemo)
             Spacer(Modifier.weight(1f))
-            Label("Your position is rounded to about 1 km before it is sent to the flight-data services. Nothing else leaves this device except place searches, map requests and update checks.", Type.small, maxLines = 3)
+            Label("Your position is rounded to about 1 km before it is sent to the flight-data services. Nothing else leaves this device except place searches, map requests, photo look-ups and update checks.", Type.small, maxLines = 3)
         }
         Column(Modifier.weight(1f).padding(top = 92.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when (state) {
