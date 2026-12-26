@@ -5,7 +5,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalContext
+import tv.overhead.data.Drawing
+import tv.overhead.data.Drawings
+import tv.overhead.data.Pictures
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.Dp
@@ -65,7 +75,7 @@ val LocalPhotos = staticCompositionLocalOf<suspend (Aircraft) -> Photo?> { Photo
 
 /** A picture of this very aircraft, once it has loaded, or null if there is none. */
 @Composable
-fun rememberPhoto(a: Aircraft?): Photo? {
+private fun rememberPhoto(a: Aircraft?): Photo? {
     val load = LocalPhotos.current
     var photo by remember(a?.hex) { mutableStateOf<Photo?>(null) }
     LaunchedEffect(a?.hex, a?.registration) {
@@ -85,9 +95,58 @@ fun rememberPhoto(a: Aircraft?): Photo? {
     return photo
 }
 
+/** What to show of an aircraft: a photo of that very one, or else a drawing of its type. */
+class Picture(val photo: Photo?, val drawing: Drawing?, val caption: String, val shape: Shape)
+
+/** Null when pictures are switched off or there is no aircraft. The drawing stands in while a photo loads. */
+@Composable
+fun rememberPicture(a: Aircraft?, wanted: Pictures): Picture? {
+    val photo = rememberPhoto(a.takeIf { wanted == Pictures.ALL || wanted == Pictures.PHOTOS })
+    val context = LocalContext.current
+    if (a == null || wanted == Pictures.NONE) return null
+    if (photo != null) return Picture(photo, null, photo.credit, a.shape)
+    if (wanted == Pictures.PHOTOS) return null
+    return remember(a.type, a.shape, a.typeName) {
+        val drawing = Drawings.of(context, a.type)
+        val caption = when {
+            drawing == null -> "Drawing: general shape only"
+            drawing.type == a.type -> "Drawing: ${a.typeName}"
+            else -> "Drawing: similar to ${Types.name(drawing.type) ?: drawing.type}"
+        }
+        Picture(null, drawing, caption, a.shape)
+    }
+}
+
+@Composable
+fun PictureFrame(p: Picture, maxWidth: Dp, maxHeight: Dp, modifier: Modifier = Modifier) {
+    if (p.photo != null) return PhotoFrame(p.photo, maxWidth, maxHeight, modifier)
+    Column(modifier) {
+        val fill = lerp(Ink.black, Ink.text, 0.16f)
+        Canvas(Modifier.size(min(maxWidth, maxHeight * 1.2f), maxHeight)) {
+            val d = p.drawing
+            if (d == null) aircraft(p.shape, center, 0f, size.height * 0.95f, lerp(Ink.black, Ink.text, 0.4f))
+            else {
+                val line = 1.5.dp.toPx()
+                val k = minOf((size.width - 2 * line) / d.bounds.width, (size.height - 2 * line) / d.bounds.height)
+                // Against the left edge, in line with the text around it.
+                withTransform({
+                    translate(line - d.bounds.left * k, center.y - d.bounds.center.y * k)
+                    scale(k, k, Offset.Zero)
+                }) {
+                    for (part in d.parts) {
+                        if (part.filled) drawPath(part.path, fill)
+                        drawPath(part.path, Ink.text, style = Stroke(line / k, join = StrokeJoin.Round))
+                    }
+                }
+            }
+        }
+        Label(p.caption, Type.small.copy(fontSize = Type.small.fontSize * 0.8f), Modifier.widthIn(max = maxWidth).padding(top = 3.dp))
+    }
+}
+
 /** The whole picture at its own shape, with its credit. Small pictures stay small, so as not to blur. */
 @Composable
-fun PhotoFrame(photo: Photo, maxWidth: Dp, maxHeight: Dp, modifier: Modifier = Modifier) {
+private fun PhotoFrame(photo: Photo, maxWidth: Dp, maxHeight: Dp, modifier: Modifier = Modifier) {
     val ratio = photo.image.width.toFloat() / photo.image.height
     val width = min(min(maxWidth, maxHeight * ratio), (photo.image.width * 1.25f).dp)
     Column(modifier) {

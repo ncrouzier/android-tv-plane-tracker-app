@@ -16,6 +16,9 @@ Spotlight, Radar and Sky also show a photo of that exact aircraft, when airport-
 the photographer credited. Its terms allow this in non-commercial apps only, so do not sell this app or put
 adverts in it while it uses those photos.
 
+If there is no photo, they show a drawing of that type instead, or of one that looks much like it, and say which.
+Pictures can be switched off under Aircraft in the menu.
+
 Where the aircraft sends it, the app shows the altitude it is climbing or descending to. Departure and arrival
 airports come from published schedules, so private and some other flights have none.
 
@@ -99,6 +102,7 @@ A local release build uses the debug key unless `SIGNING_KEY_FILE` (the `.p12` f
 | Place search | Open-Meteo |
 | Map | OpenStreetMap |
 | Photos of the exact aircraft | airport-data.com, by transponder address, then registration. Photos of a different registration or type are refused |
+| Drawings of aircraft types | Plane Watch silhouettes (bundled, CC BY-NC-SA 4.0) |
 | Updates | GitHub releases |
 | Airports on the radar | OurAirports (bundled, public domain) |
 
@@ -109,5 +113,10 @@ still be out of date.
 
 The position sent to the flight-data services is rounded to two decimals (about 1 km). Place searches go to
 Open-Meteo, and map requests show OpenStreetMap roughly which area is on screen.
+
+The drawings in `app/src/main/assets/drawings.txt` are adapted from
+[pw-silhouettes](https://github.com/plane-watch/pw-silhouettes) by Plane Watch Contributors, and stay under
+[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): credit them, and do not use them commercially.
+`scripts/import-drawings.py` makes that file.
 
 The typeface is B612, under the SIL Open Font License (`licenses/B612-OFL.txt`).

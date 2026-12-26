@@ -30,6 +30,11 @@ object Types {
         SR20 Cirrus SR20|SR22 Cirrus SR22|S22T Cirrus SR22T|DA40 Diamond DA40|DA42 Diamond DA42|BE36 Beechcraft Bonanza
         A109 Leonardo A109|A139 Leonardo AW139|A169 Leonardo AW169|AS50 Airbus H125|B06 Bell 206|B407 Bell 407|EC35 Airbus H135|EC45 Airbus H145
         H60 Sikorsky Black Hawk|H47 Boeing Chinook|R22 Robinson R22|R44 Robinson R44|R66 Robinson R66|S76 Sikorsky S-76|S92 Sikorsky S-92
+        A119 Leonardo AW119|A124 Antonov An-124|A140 Antonov An-140|A148 Antonov An-148|A158 Antonov An-158|A225 Antonov An-225|A337 Airbus BelugaXL|A345 Airbus A340-500
+        A3ST Airbus Beluga|A748 Hawker Siddeley HS 748|AC90 Rockwell Commander|AJ27 Comac ARJ21|AN12 Antonov An-12|AN24 Antonov An-24|AN26 Antonov An-26|AN28 Antonov An-28
+        AS55 Airbus AS355|AS65 Airbus AS365 Dauphin|B190 Beechcraft 1900|B214 Bell 214|B412 Bell 412|BL8 American Champion Decathlon|C210 Cessna 210|C402 Cessna 402|C441 Cessna Conquest
+        C560 Cessna Citation V|CT4 PAC CT/4|DH8B Dash 8-200|DHC5 DHC-5 Buffalo|F100 Fokker 100|F16 F-16 Fighting Falcon|F28 Fokker F28|F70 Fokker 70|H25A Hawker Siddeley HS 125|HAWK BAE Hawk
+        P32T Piper Lance|P68 Partenavia P.68|PA31 Piper Navajo|PA44 Piper Seminole|PC21 Pilatus PC-21|RV9 Van's RV-9|SONX Sonex|SW3 Swearingen Merlin|SW4 Fairchild Metroliner|TWEN Tecnam P2010
         C130 Lockheed C-130 Hercules|C30J Lockheed C-130J Hercules|C17 Boeing C-17 Globemaster|K35R Boeing KC-135|C5M Lockheed C-5M Galaxy
     """.toTable()
 

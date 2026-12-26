@@ -46,12 +46,12 @@ fun SkyScreen(scene: Scene) {
     val nearest = remember { Nearest() }
     val list = scene.near(second).filter { it.elevation > 0 }
     val focus = nearest.of(list)
-    val photo = rememberPhoto(focus?.aircraft)
+    val picture = rememberPicture(focus?.aircraft, scene.prefs.pictures)
     Row(Modifier.fillMaxSize().padding(horizontal = SafeX)) {
         Dome(scene, focus?.aircraft?.hex, Modifier.fillMaxHeight().padding(vertical = 10.dp).aspectRatio(1f))
         Column(Modifier.weight(1f).padding(start = 28.dp, top = 74.dp, bottom = 40.dp).fillMaxHeight()) {
             NearestSummary(scene, focus)
-            if (photo != null) PhotoFrame(photo, 320.dp, 165.dp, Modifier.padding(top = 12.dp))
+            if (picture != null) PictureFrame(picture, 320.dp, 165.dp, Modifier.padding(top = 12.dp))
             Spacer(Modifier.weight(1f))
             Label(
                 if (scene.prefs.facing == null) "Looking straight up, with south at the bottom. Set the direction you face in the menu to line this up with your room."

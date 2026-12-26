@@ -41,7 +41,7 @@ fun SpotlightScreen(scene: Scene, pinned: String?) {
         val a = s.aircraft
         val u = scene.prefs.measures
         val route = scene.sky.routeFor(s)
-        val photo = rememberPhoto(a)
+        val picture = rememberPicture(a, scene.prefs.pictures)
         val soft = Ink.text.copy(alpha = 0.78f)
         Row(Modifier.fillMaxSize().padding(top = 80.dp, bottom = 78.dp)) {
             Column(Modifier.weight(1f).fillMaxHeight()) {
@@ -64,8 +64,8 @@ fun SpotlightScreen(scene: Scene, pinned: String?) {
                     scene.sky.seen[a.hex]?.let { Fact("Seen here", seenPhrase(it)) }
                 }
             }
-            if (photo != null) Column(Modifier.width(300.dp).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
-                PhotoFrame(photo, 300.dp, 215.dp)
+            if (picture != null) Column(Modifier.width(300.dp).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+                PictureFrame(picture, 300.dp, 215.dp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     WhereToLook(scene, s, Modifier.size(140.dp))
                     Label(lookPhrase(s, scene.prefs.facing), Type.head, Modifier.padding(start = 14.dp), maxLines = 4)

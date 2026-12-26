@@ -114,7 +114,7 @@ fun Menu(page: Page, items: List<MenuItem>, selected: Int, modifier: Modifier = 
             }
         }
         Spacer(Modifier.weight(1f))
-        Label(if (page != Page.MAIN) "Back returns to the menu." else "Flight data: adsb.lol, adsb.fi. Routes: adsbdb. Place search: Open-Meteo. Photos: airport-data.com.", Type.small, Modifier.padding(start = 12.dp, bottom = SafeY), maxLines = 3)
+        Label(if (page != Page.MAIN) "Back returns to the menu." else "Flight data: adsb.lol, adsb.fi. Routes: adsbdb. Place search: Open-Meteo. Photos: airport-data.com. Drawings: Plane Watch, adapted, CC BY-NC-SA 4.0.", Type.small, Modifier.padding(start = 12.dp, bottom = SafeY), maxLines = 3)
     }
 }
 

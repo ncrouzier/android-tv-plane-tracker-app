@@ -52,6 +52,8 @@ enum class LabelStyle(val title: String) { FULL("Flight and altitude"), NAME("Fl
 
 enum class Traffic(val title: String) { ALL("Everything"), AIRLINES("Airlines only"), OTHER("Everything except airlines"), MILITARY("Military only") }
 
+enum class Pictures(val title: String) { ALL("Photos, or drawings if none"), PHOTOS("Photos only"), DRAWINGS("Drawings only"), NONE("Off") }
+
 enum class Clock(val title: String) { AUTO("Same as this TV"), H12("12-hour"), H24("24-hour") }
 
 data class Prefs(
@@ -80,6 +82,7 @@ data class Prefs(
     val labelSize: Int = 0,
     val traffic: Traffic = Traffic.ALL,
     val minAltitudeFt: Int = 0,
+    val pictures: Pictures = Pictures.ALL,
 ) {
     val measures get() = Measures(units, altitudeUnits, speedUnits)
     /** The ready-made set that these units match, or null for a mixture. */
@@ -142,6 +145,7 @@ class Settings(private val store: SharedPreferences) {
             putInt("labelSize", p.labelSize)
             putString("traffic", p.traffic.name)
             putInt("minAltitude", p.minAltitudeFt)
+            putString("pictures", p.pictures.name)
             p.place?.let {
                 putString("place", it.name)
                 putString("placeDetail", it.detail)
@@ -175,6 +179,7 @@ class Settings(private val store: SharedPreferences) {
             labels = named("labels", d.labels),
             labelSize = store.getInt("labelSize", d.labelSize).coerceIn(Prefs.LABEL_SCALES.indices),
             traffic = named("traffic", d.traffic),
+            pictures = named("pictures", d.pictures),
             minAltitudeFt = store.getInt("minAltitude", d.minAltitudeFt),
             demo = store.getBoolean("demo", false),
             rangeIndex = store.getInt("range", d.rangeIndex).coerceIn(0, 4),

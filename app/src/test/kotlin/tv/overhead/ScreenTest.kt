@@ -209,6 +209,32 @@ class ScreenTest {
         rule.onNodeWithText("Nearest").assertDoesNotExist()
     }
 
+    @Test fun drawings() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val types = Drawings.types(context)
+        assertEquals(96, types.size)
+        for (t in types) {
+            val d = Drawings.of(context, t)!!
+            assertTrue("$t ${d.bounds}", d.bounds.width in 8f..75f && d.bounds.height in 20f..75f)
+            assertNotNull("no name for $t", Types.name(t))
+        }
+        for ((t, like) in Drawings.stands) assertTrue("$t to $like", like in types && t !in types)
+        assertEquals("B738", Drawings.of(context, "B739")!!.type); assertNull(Drawings.of(context, "ZZZZ")); assertNull(Drawings.of(context, null))
+    }
+
+    @Test fun drawingStandsInForAPhoto() {
+        fun type(t: String): SkyState { val s = demoSky(); return s.copy(tracks = s.tracks.mapValues { (_, k) -> k.copy(aircraft = k.aircraft.copy(type = t, registration = "G-TEST")) }) }
+        var photo by mutableStateOf<Photo?>(null)
+        prefs = Prefs(demo = true, mode = Mode.SPOTLIGHT); sky = type("A320")
+        rule.setContent { CompositionLocalProvider(LocalPhotos provides { photo }) { Root(prefs, sky, search, { prefs = it(prefs) }, {}, {}, {}) } }
+        settle(6000); settle(); rule.onNodeWithText("Drawing: Airbus A320").assertIsDisplayed(); shoot("drawing-a320")
+        sky = type("CRJ9"); settle(); rule.onNodeWithText("Drawing: similar to Fokker 100").assertIsDisplayed()
+        sky = type("ZZZZ"); settle(); rule.onNodeWithText("Drawing: general shape only").assertIsDisplayed(); shoot("drawing-general")
+        sky = type("EC35"); prefs = prefs.copy(mode = Mode.SKY, theme = Theme.AMBER); settle(2500); settle(); rule.onNodeWithText("Drawing: similar to Airbus H145").assertIsDisplayed(); shoot("drawing-sky")
+        sky = type("C172"); prefs = prefs.copy(mode = Mode.RADAR, theme = Theme.COCKPIT); settle(2500); settle(); rule.onNodeWithText("Drawing: Cessna 172").assertIsDisplayed(); shoot("drawing-radar")
+        prefs = prefs.copy(pictures = Pictures.PHOTOS); settle(); rule.onNodeWithText("Drawing", substring = true).assertDoesNotExist()
+    }
+
     @Test fun filtersAircraft() {
         fun shown(p: Prefs) = Scene(demoSky(), p).all(SystemClock.elapsedRealtime()).map { it.aircraft.label }.toSet()
         val all = shown(Prefs(demo = true)); val airlines = shown(Prefs(demo = true, traffic = Traffic.AIRLINES)); val other = shown(Prefs(demo = true, traffic = Traffic.OTHER))

@@ -31,7 +31,7 @@ fun mainMenu(p: Prefs, update: Update, go: (Page) -> Unit): List<MenuItem> {
         MenuItem("Range", p.rangeLabel, { d -> update { it.copy(rangeIndex = (it.rangeIndex + d).coerceIn(0, 4)) } }),
         link(Page.COLOURS, p.theme.title),
         link(Page.MAP, "Zoom, map style, radar sweep, airports"),
-        link(Page.AIRCRAFT, if (p.filtered) "Showing some aircraft only" else "Labels, trails, which to show"),
+        link(Page.AIRCRAFT, if (p.filtered) "Showing some aircraft only" else "Pictures, labels, trails, which to show"),
         link(Page.UNITS, setText(p.unitSet)),
         link(Page.ROTATION, if (p.rotateMinutes == 0) "Off" else rotateText(p.rotateMinutes)),
         link(Page.GENERAL, "Location, clock, demo, reset"),
@@ -69,6 +69,7 @@ fun pageItems(page: Page, p: Prefs, update: Update): List<MenuItem> = when (page
             "Size of aircraft and labels", listOf("Normal", "Large", "Extra large")[p.labelSize],
             { d -> update { it.copy(labelSize = cycle(Prefs.LABEL_SCALES.indices.toList(), it.labelSize, d)) } },
         ),
+        MenuItem("Pictures", p.pictures.title, { d -> update { it.copy(pictures = cycle(Pictures.entries, it.pictures, d)) } }),
         toggle("Trails", p.trails, update) { it.copy(trails = !it.trails) },
     )
     Page.UNITS -> listOf(
