@@ -73,6 +73,7 @@ class Feeds(private val fetch: (String) -> String = Http::text) {
                 squawk = o.str("squawk"),
                 military = o.optInt("dbFlags") and 1 == 1,
                 positionAt = now - ((o.num("seen_pos") ?: 0.0) * 1000).toLong(),
+                selectedAltFt = o.num("nav_altitude_mcp")?.toInt(),
             )
         }
 

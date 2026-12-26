@@ -26,6 +26,9 @@ data class SkyState(
     /** How many separate flights each aircraft has made past this TV. */
     val seen: Map<String, Int> = emptyMap(),
 ) {
+    /** False while the route is still to be looked up. */
+    fun routeSettled(a: Aircraft) = a.callsign in routes || !Types.isAirlineCallsign(a.callsign ?: "")
+
     fun routeFor(s: Sighting): Route? {
         val r = routes[s.aircraft.callsign] ?: return null
         return r.takeIf { source == DEMO_SOURCE || it.plausibleFor(s.position) }

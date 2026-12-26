@@ -57,6 +57,7 @@ object Demo {
             hex = "demo$i-$lap", callsign = f.callsign, registration = null, type = f.type, description = null, category = f.category,
             position = Geo.move(abeam, if (along >= 0) f.track else f.track + 180, abs(along) * 1000),
             altitudeFt = f.alt, geometricAltFt = f.alt, speedKt = f.kt, track = f.track, climbFpm = f.climb,
+            selectedAltFt = if (f.climb > 0) 37_008 else if (f.climb < 0) 7_008 else null,
             squawk = null, military = false, positionAt = now,
         )
     }

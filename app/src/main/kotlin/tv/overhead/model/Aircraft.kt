@@ -20,10 +20,30 @@ data class Aircraft(
     val squawk: String?,
     val military: Boolean,
     val positionAt: Long,
+    /** The altitude set in the autopilot, which many airliners send. */
+    val selectedAltFt: Int? = null,
 ) {
     val label get() = callsign ?: registration ?: hex.uppercase()
     val emergency get() = squawk == "7500" || squawk == "7600" || squawk == "7700"
     val typeName get() = Types.name(type) ?: description ?: type
+    val vertical
+        get() = when {
+            climbFpm == null -> null
+            climbFpm > 400 -> Vertical.CLIMBING
+            climbFpm < -400 -> Vertical.DESCENDING
+            else -> Vertical.LEVEL
+        }
+
+    /**
+     * Where the climb or descent will end. Sent in steps of 16 ft, so rounded. Pilots set the next altitude
+     * early, or the one to climb to if they must abandon a landing, so it only counts if it lies ahead.
+     */
+    val targetFt: Int?
+        get() {
+            val to = selectedAltFt?.let { (it + 50) / 100 * 100 } ?: return null
+            val left = to - (altitudeFt ?: return null)
+            return to.takeIf { if (vertical == Vertical.CLIMBING) left >= 100 else vertical == Vertical.DESCENDING && left <= -100 }
+        }
     val shape
         get() = when {
             category == "A7" || type in Types.HELICOPTERS -> Shape.HELICOPTER
@@ -31,6 +51,8 @@ data class Aircraft(
             else -> Shape.JET
         }
 }
+
+enum class Vertical(val word: String) { CLIMBING("Climbing"), DESCENDING("Descending"), LEVEL("Level") }
 
 enum class Shape { JET, LIGHT, HELICOPTER }
 

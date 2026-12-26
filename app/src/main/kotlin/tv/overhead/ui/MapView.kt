@@ -121,7 +121,7 @@ fun MapScreen(scene: Scene, fetch: (TileKey) -> ByteArray = { Http.get("https://
 
             val shown = scene.all(now.value)
             labels.begin(shown)
-            labels.reserve(Rect(0f, size.height - 210.dp.toPx(), 390.dp.toPx(), size.height)) // the summary panel
+            labels.reserve(Rect(0f, size.height - 235.dp.toPx(), 390.dp.toPx(), size.height)) // the summary panel
             val bounds = Rect(Offset(SafeX.toPx() / 2, 56.dp.toPx()), Offset(size.width - SafeX.toPx() / 2, size.height - 30.dp.toPx()))
             labels.reserve(Rect(center, 8.dp.toPx()))
             labels.reserve(rangeText)
