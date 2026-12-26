@@ -44,6 +44,13 @@ sealed interface SearchState {
     data class Found(val places: List<Place>) : SearchState
 }
 
+/** The aircraft picked with the remote, and whether the map stays centred on it. */
+data class Watch(val hex: String, val follow: Boolean)
+
+/** Where else to ask about when following an aircraft whose surroundings reach past what was fetched around the TV. */
+fun chase(home: LatLon, fetched: Double, view: Double, followed: LatLon?): LatLon? =
+    followed?.takeIf { Geo.distance(home, it) + view > fetched }
+
 class SkyViewModel(app: Application) : AndroidViewModel(app) {
     val settings = Settings(app.getSharedPreferences("overhead", Context.MODE_PRIVATE))
     private val feeds = Feeds()
@@ -52,6 +59,7 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
     val sky: StateFlow<SkyState> = _sky
     private val _search = MutableStateFlow<SearchState>(SearchState.Idle)
     val search: StateFlow<SearchState> = _search
+    private val watch = MutableStateFlow<Watch?>(null)
     private var searchJob: Job? = null
     private var updatesCheckedAt: Long? = null
 
@@ -89,10 +97,11 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
                 // The map is wider than the range circle, so fetch out to its corners.
                 val radius = (range * 2.1 / zoom).coerceAtLeast(40_000.0)
                 val r = withContext(Dispatchers.IO) { feeds.near(home.position, radius, SystemClock::elapsedRealtime) }
+                val also = chaseAround(home, radius, (range / zoom).coerceAtLeast(20_000.0))
                 val now = SystemClock.elapsedRealtime()
                 val heard = r.aircraft.map { SeenLog.Heard(it.hex, it.callsign, Geo.distance(home.position, it.position) <= range) }
                 val seen = withContext(Dispatchers.IO) { runCatching { seenLog.record(heard, r.grounded, System.currentTimeMillis()) }.getOrDefault(emptyMap()) }
-                _sky.update { it.copy(tracks = Track.merge(it.tracks, r.aircraft, now), seen = it.seen.filterKeys(it.tracks::containsKey) + seen, source = r.source, updatedAt = now, failing = false) }
+                _sky.update { it.copy(tracks = Track.merge(it.tracks, (r.aircraft + also).sortedBy(Aircraft::positionAt).associateBy(Aircraft::hex).values.toList(), now), seen = it.seen.filterKeys(it.tracks::containsKey) + seen, source = r.source, updatedAt = now, failing = false) }
                 failures = 0
             } catch (e: CancellationException) {
                 throw e
@@ -106,13 +115,23 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Aircraft around the one being followed. Failing to get them does not matter: the next round tries again. */
+    private suspend fun chaseAround(home: Place, fetched: Double, view: Double): List<Aircraft> {
+        val track = watch.value?.takeIf { it.follow }?.let { _sky.value.tracks[it.hex] }
+        val there = chase(home.position, fetched, view, track?.positionAt(SystemClock.elapsedRealtime())) ?: return emptyList()
+        delay(1_100) // these services allow one request a second
+        return withContext(Dispatchers.IO) { runCatching { feeds.near(there, view * 2.1, SystemClock::elapsedRealtime).aircraft }.getOrDefault(emptyList()) }
+    }
+
+    fun watch(w: Watch?) { watch.value = w }
+
     private suspend fun lookUpRoutes() {
         while (true) {
             val s = _sky.value
             val home = settings.prefs.value.home
             val next = if (s.source == null || s.source == SkyState.DEMO_SOURCE) null else
                 sightings(s.tracks.values, home.position, home.elevation, SystemClock.elapsedRealtime())
-                    .take(12).mapNotNull { it.aircraft.callsign }
+                    .let { all -> all.filter { it.aircraft.hex == watch.value?.hex } + all.take(12) }.mapNotNull { it.aircraft.callsign }
                     .firstOrNull { Types.isAirlineCallsign(it) && it !in s.routes }
             if (next == null) {
                 delay(2_000)

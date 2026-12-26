@@ -15,6 +15,10 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -87,25 +91,34 @@ fun MapScreen(scene: Scene, fetch: (TileKey) -> ByteArray = { Http.get("https://
     val second by rememberNow(1000)
     val nearest = remember { Nearest() }
     val list = scene.near(second)
-    val focus = nearest.of(list)
+    val focus = scene.focus(nearest, list, second)
     val measurer = rememberTextMeasurer(64)
     val labels = remember { Labeller() }
     val prefs = scene.prefs
     val home = scene.home.position
     val box = prefs.mapBox
 
-    Box(Modifier.fillMaxSize()) {
-        // The map only redraws when a tile arrives, not on every frame.
-        fun worldPx(height: Float) = Mercator.worldMetres(home.lat) / prefs.rangeMetres * height * 0.46 * prefs.mapZoom
+    var height by remember { mutableFloatStateOf(1080f) }
+    val world = Mercator.worldMetres(home.lat) / prefs.rangeMetres * height * 0.46 * prefs.mapZoom
+    // The middle of the screen, as a pixel of the whole world: the TV, or the aircraft being followed.
+    val followed = if (scene.following) scene.sky.tracks[scene.selected] else null
+    val middle by remember(followed, home, world) {
+        derivedStateOf {
+            val p = followed?.positionAt(now.value) ?: home
+            Pair(Math.round(Mercator.x(p.lon) * world), Math.round(Mercator.y(p.lat) * world))
+        }
+    }
+
+    Box(Modifier.fillMaxSize().onSizeChanged { height = it.height.toFloat() }) {
+        // The map only redraws when a tile arrives or the middle moves by a pixel, not on every frame.
         val filter = remember(prefs.mapStyle, Ink.tint) { mapFilter(prefs.mapStyle, Ink.tint) }
         if (prefs.mapStyle != MapStyle.NONE) Canvas(Modifier.fillMaxSize()) {
             tiles.version
-            val world = worldPx(size.height)
             val z = floor(log2(world / 256) - 0.35).toInt().coerceIn(2, 18)
             val n = 1 shl z
             val tile = world / n
-            val left = Mercator.x(home.lon) * world - size.width / 2
-            val top = Mercator.y(home.lat) * world - size.height / 2
+            val left = middle.first - size.width / 2.0
+            val top = middle.second - size.height / 2.0
             for (ty in floor(top / tile).toInt()..floor((top + size.height) / tile).toInt()) {
                 if (ty !in 0 until n) continue
                 for (tx in floor(left / tile).toInt()..floor((left + size.width) / tile).toInt()) {
@@ -117,27 +130,29 @@ fun MapScreen(scene: Scene, fetch: (TileKey) -> ByteArray = { Http.get("https://
             }
         }
         Canvas(Modifier.fillMaxSize()) {
-            val world = worldPx(size.height)
+            val (mx, my) = middle
             fun at(p: LatLon): Offset {
-                var dx = Mercator.x(p.lon) - Mercator.x(home.lon)
+                var dx = Mercator.x(p.lon) - mx / world
                 dx -= Math.round(dx) // across the date line
-                return center + Offset((dx * world).toFloat(), ((Mercator.y(p.lat) - Mercator.y(home.lat)) * world).toFloat())
+                return center + Offset((dx * world).toFloat(), (Mercator.y(p.lat) * world - my).toFloat())
             }
+            val tv = at(home)
             val r = size.height * 0.46f * prefs.mapZoom.toFloat()
-            drawCircle(Ink.dim.copy(alpha = 0.6f), r, center, style = Stroke(1.dp.toPx()))
-            drawCircle(Ink.dim.copy(alpha = 0.4f), r / 2, center, style = Stroke(1.dp.toPx()))
-            val rangeText = textAt(measurer, prefs.rangeLabel, Type.small.copy(color = Ink.text), center + Offset(0f, r - 2.dp.toPx()), anchorY = 1f)
-            drawCircle(Ink.black, 6.dp.toPx(), center)
-            drawCircle(Ink.text, 4.dp.toPx(), center)
+            drawCircle(Ink.dim.copy(alpha = 0.6f), r, tv, style = Stroke(1.dp.toPx()))
+            drawCircle(Ink.dim.copy(alpha = 0.4f), r / 2, tv, style = Stroke(1.dp.toPx()))
+            val rangeText = textAt(measurer, prefs.rangeLabel, Type.small.copy(color = Ink.text), tv + Offset(0f, r - 2.dp.toPx()), anchorY = 1f)
+            drawCircle(Ink.black, 6.dp.toPx(), tv)
+            drawCircle(Ink.text, 4.dp.toPx(), tv)
 
             val shown = scene.all(now.value)
             labels.begin(shown)
             if (box != MapBox.NONE) {
-                val w = 390.dp.toPx(); val h = (if (box == MapBox.TOP_RIGHT) 256.dp + UnderStatus else 256.dp).toPx()
+                val k = prefs.boxSize.scale
+                val w = (SafeX + 330.dp * k).toPx(); val h = (SafeY + 230.dp * k + if (box == MapBox.TOP_RIGHT) UnderStatus else 0.dp).toPx()
                 labels.reserve(Rect(Offset(if (box.right) size.width - w else 0f, if (box.top) 0f else size.height - h), Size(w, h)))
             }
             val bounds = Rect(Offset(SafeX.toPx() / 2, 56.dp.toPx()), Offset(size.width - SafeX.toPx() / 2, size.height - 30.dp.toPx()))
-            labels.reserve(Rect(center, 8.dp.toPx()))
+            labels.reserve(Rect(tv, 8.dp.toPx()))
             labels.reserve(rangeText)
             val marks = shown.mapNotNull { s ->
                 val p = at(s.position)
@@ -148,14 +163,35 @@ fun MapScreen(scene: Scene, fetch: (TileKey) -> ByteArray = { Http.get("https://
                 if (prefs.trails) for (i in 1 until pts.size) drawLine(color.copy(alpha = 0.7f * i / pts.size), pts[i - 1], pts[i], 2.dp.toPx())
                 Mark(s, p, (s.aircraft.track ?: 0.0).toFloat(), withLabel = bounds.contains(p))
             }
-            aircraftWithLabels(marks, focus?.aircraft?.hex, measurer, labels, bounds, prefs, backdrop = true)
+            aircraftWithLabels(marks, focus?.aircraft?.hex, measurer, labels, bounds, prefs, backdrop = true, selected = scene.selected)
+            // Zoomed in, the selected aircraft may be off the screen: point to it.
+            if (scene.selected != null && focus != null) {
+                val p = at((shown.firstOrNull { it.aircraft.hex == scene.selected } ?: focus).position)
+                if (!Rect(Offset.Zero, size).contains(p)) {
+                    val edge = 34.dp.toPx()
+                    val d = p - center
+                    val k = minOf((size.width / 2 - edge) / abs(d.x).coerceAtLeast(1f), (size.height / 2 - edge) / abs(d.y).coerceAtLeast(1f))
+                    withTransform({ translate(center.x + d.x * k, center.y + d.y * k); rotate(Math.toDegrees(atan2(d.x, -d.y).toDouble()).toFloat(), Offset.Zero) }) {
+                        val e = 12.dp.toPx()
+                        val arrow = Path().apply { moveTo(0f, -e); lineTo(e, e); lineTo(0f, e * 0.45f); lineTo(-e, e); close() }
+                        drawPath(arrow, Ink.black, style = Stroke(6.dp.toPx()))
+                        drawPath(arrow, Ink.magenta)
+                    }
+                }
+            }
         }
-        if (box != MapBox.NONE) NearestSummary(
-            scene, focus,
+        if (box != MapBox.NONE) Box(
             Modifier.align(if (box.top) (if (box.right) Alignment.TopEnd else Alignment.TopStart) else if (box.right) Alignment.BottomEnd else Alignment.BottomStart)
-                .padding(horizontal = SafeX - 16.dp, vertical = SafeY).padding(top = if (box == MapBox.TOP_RIGHT) UnderStatus else 0.dp).width(330.dp)
-                .background(Ink.black.copy(alpha = 0.82f), RoundedCornerShape(6.dp)).padding(horizontal = 16.dp, vertical = 12.dp),
-        )
+                .padding(horizontal = SafeX - 16.dp, vertical = SafeY).padding(top = if (box == MapBox.TOP_RIGHT) UnderStatus else 0.dp),
+        ) {
+            val d = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(d.density * prefs.boxSize.scale, d.fontScale)) {
+                NearestSummary(
+                    scene, focus,
+                    Modifier.width(330.dp).background(Ink.black.copy(alpha = 0.82f), RoundedCornerShape(6.dp)).padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
+        }
         if (prefs.mapStyle != MapStyle.NONE) Label(
             "© OpenStreetMap contributors", Type.small,
             Modifier.align(if (box == MapBox.BOTTOM_RIGHT) Alignment.BottomStart else Alignment.BottomEnd).padding(horizontal = SafeX - 16.dp, vertical = SafeY)

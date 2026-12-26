@@ -7,6 +7,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import android.os.SystemClock
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -31,14 +34,34 @@ import tv.overhead.data.Traffic
 import tv.overhead.model.*
 
 /** Everything a display needs to draw itself. */
-class Scene(val sky: SkyState, val prefs: Prefs) {
+class Scene(
+    val sky: SkyState, val prefs: Prefs,
+    /** The aircraft picked with the remote, if any, and whether the map stays centred on it. */
+    val selected: String? = null, val following: Boolean = false,
+    /** The order of the list, held still while someone is scrolling through it. */
+    val order: List<String> = emptyList(),
+) {
     val home get() = prefs.home
 
     /** Aircraft within range and above the horizon, nearest first. */
     fun near(now: Long) = all(now).filter { it.distance <= prefs.rangeMetres }
     fun all(now: Long) = sightings(if (prefs.filtered) sky.tracks.values.filter { wanted(it.aircraft) } else sky.tracks.values, home.position, home.elevation, now)
 
+    /** The same aircraft as [near], in the order that up and down step through. */
+    fun listed(now: Long): List<Sighting> {
+        val place = order.withIndex().associate { it.value to it.index }
+        return near(now).sortedBy { place[it.aircraft.hex] ?: Int.MAX_VALUE }
+    }
+
+    /** The aircraft to tell about: the selected one, even when it has left the range, or else the nearest. */
+    fun focus(nearest: Nearest, list: List<Sighting>, now: Long): Sighting? {
+        val auto = nearest.of(list)
+        if (selected == null) return auto
+        return list.firstOrNull { it.aircraft.hex == selected } ?: all(now).firstOrNull { it.aircraft.hex == selected } ?: auto
+    }
+
     private fun wanted(a: Aircraft): Boolean {
+        if (a.hex == selected) return true
         val airline = Types.isAirlineCallsign(a.callsign ?: "") && !a.military
         return (a.altitudeFt ?: Int.MAX_VALUE) >= prefs.minAltitudeFt && when (prefs.traffic) {
             Traffic.ALL -> true
@@ -174,7 +197,12 @@ fun NearestSummary(scene: Scene, s: Sighting?, modifier: Modifier = Modifier) {
         }
         val a = s.aircraft
         val route = scene.sky.routeFor(s)
-        Label("Nearest", Type.small, color = Ink.magenta)
+        val lead = when {
+            a.hex != scene.selected -> "Nearest"
+            scene.following -> "Following"
+            else -> "Selected"
+        }
+        Label(lead + position(scene, a.hex), Type.small, color = Ink.magenta)
         Label(a.label, Type.title)
         val who = listOfNotNull(airlineOf(a, route), a.typeName).joinToString(", ")
         if (who.isNotEmpty()) Label(who, Type.body, maxLines = 2)
@@ -186,6 +214,14 @@ fun NearestSummary(scene: Scene, s: Sighting?, modifier: Modifier = Modifier) {
         Label("${u.distance(s.distance)} away. ${lookPhrase(s, scene.prefs.facing)}.", Type.body, color = Ink.dim, maxLines = 2)
         scene.sky.seen[a.hex]?.let { Label(if (it == 1) "First time seen here" else "Seen here ${seenPhrase(it).lowercase()}", Type.body, color = Ink.amber) }
     }
+}
+
+/** ", 3 of 14" for a selected aircraft. */
+private fun position(scene: Scene, hex: String): String {
+    if (hex != scene.selected) return ""
+    val list = scene.listed(SystemClock.elapsedRealtime())
+    val i = list.indexOfFirst { it.aircraft.hex == hex }
+    return if (i < 0) ", out of range" else ", ${i + 1} of ${list.size}"
 }
 
 @Composable
@@ -203,16 +239,23 @@ fun EmptySky(scene: Scene) {
             waiting && scene.sky.failing -> "Can’t reach the flight-data services. Trying again."
             waiting -> "Looking for aircraft near ${scene.home.name}."
             scene.prefs.filtered -> "None of the aircraft you chose to show are within ${scene.prefs.rangeLabel}. Change that under Aircraft in the menu."
-            else -> "Nothing within ${scene.prefs.rangeLabel} right now. Press up for a wider range."
+            else -> "Nothing within ${scene.prefs.rangeLabel} right now. Choose a wider range in the menu."
         }, Type.body, Modifier.padding(top = 6.dp), Ink.dim, maxLines = 3,
     )
 }
 
+/** How the selected row of a list looks. */
+fun Modifier.selection(on: Boolean) =
+    if (!on) this else background(lerp(Ink.black, Ink.magenta, 0.28f), RoundedCornerShape(4.dp)).border(1.5.dp, Ink.magenta, RoundedCornerShape(4.dp))
+
 @Composable
-fun TrafficList(scene: Scene, list: List<Sighting>, modifier: Modifier = Modifier) {
+fun TrafficList(scene: Scene, all: List<Sighting>, rows: Int, modifier: Modifier = Modifier) {
+    // Scrolls to keep the selected aircraft in the middle.
+    val at = all.indexOfFirst { it.aircraft.hex == scene.selected }
+    val list = all.drop((at - rows / 2).coerceIn(0, (all.size - rows).coerceAtLeast(0))).take(rows)
     val u = scene.prefs.measures
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        for (s in list) Row(verticalAlignment = Alignment.CenterVertically) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        for (s in list) Row(Modifier.selection(s.aircraft.hex == scene.selected).padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Label(s.aircraft.label, Type.mono, Modifier.width(96.dp))
             val r = scene.sky.routeFor(s)
             Label(if (r != null) "${r.from.code}–${r.to.code}" else s.aircraft.type ?: "", Type.mono, Modifier.weight(1f), Ink.dim)

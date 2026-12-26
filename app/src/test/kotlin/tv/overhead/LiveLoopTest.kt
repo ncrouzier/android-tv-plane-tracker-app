@@ -27,6 +27,15 @@ class LiveLoopTest {
         assertNotNull("no live data: ${model.sky.value}", live)
         assertTrue(live!!.tracks.isNotEmpty()); assertFalse(live.failing)
         println("LIVE loop ${live.source} ${live.tracks.size} aircraft, ${live.routes.size} routes looked up")
+        // Follow the furthest one: aircraft beyond the usual circle should turn up around it.
+        val home = LatLon(51.5, -0.12)
+        fun far(s: SkyState) = s.tracks.values.maxOf { tv.overhead.model.Geo.distance(home, it.aircraft.position) }
+        val before = far(live)
+        model.watch(Watch(live.tracks.values.maxBy { tv.overhead.model.Geo.distance(home, it.aircraft.position) }.aircraft.hex, follow = true))
+        val chased = withTimeoutOrNull(25_000) { model.sky.first { far(it) > before + 5_000 } }
+        println("LIVE loop furthest ${before.toInt() / 1000} km, following ${far(model.sky.value).toInt() / 1000} km")
+        assertNotNull("nothing beyond the usual circle", chased)
+        model.watch(null)
         model.update { it.copy(demo = true) }
         val demo = withTimeoutOrNull(5_000) { model.sky.first { it.source == SkyState.DEMO_SOURCE } }!!
         assertTrue(demo.tracks.keys.all { it.startsWith("demo") })

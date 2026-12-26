@@ -56,6 +56,9 @@ enum class MapBox(val title: String) {
     val right get() = this == TOP_RIGHT || this == BOTTOM_RIGHT
 }
 
+/** [scale] is relative to how big the box was before it could be changed. */
+enum class BoxSize(val title: String, val scale: Float) { SMALL("Small", 0.72f), MEDIUM("Medium", 0.86f), LARGE("Large", 1f), EXTRA("Extra large", 1.2f) }
+
 enum class LabelStyle(val title: String) { FULL("Flight and altitude"), NAME("Flight only"), NONE("Highlighted aircraft only") }
 
 enum class Traffic(val title: String) { ALL("Everything"), AIRLINES("Airlines only"), OTHER("Everything except airlines"), MILITARY("Military only") }
@@ -83,6 +86,7 @@ data class Prefs(
     val zoomIndex: Int = 1,
     val mapStyle: MapStyle = MapStyle.DARK,
     val mapBox: MapBox = MapBox.BOTTOM_LEFT,
+    val boxSize: BoxSize = BoxSize.MEDIUM,
     val sweep: Boolean = true,
     val airports: Boolean = true,
     val trails: Boolean = true,
@@ -146,6 +150,7 @@ class Settings(private val store: SharedPreferences) {
             putInt("zoom", p.zoomIndex)
             putString("mapStyle", p.mapStyle.name)
             putString("mapBox", p.mapBox.name)
+            putString("boxSize", p.boxSize.name)
             putBoolean("sweep", p.sweep)
             putBoolean("airports", p.airports)
             putBoolean("trails", p.trails)
@@ -182,6 +187,7 @@ class Settings(private val store: SharedPreferences) {
             mapStyle = named("mapStyle", d.mapStyle),
             // Up to version 1.0.9 it could only be switched off.
             mapBox = named("mapBox", if (store.getBoolean("mapDetails", true)) d.mapBox else MapBox.NONE),
+            boxSize = named("boxSize", d.boxSize),
             sweep = store.getBoolean("sweep", d.sweep),
             airports = store.getBoolean("airports", d.airports),
             trails = store.getBoolean("trails", d.trails),

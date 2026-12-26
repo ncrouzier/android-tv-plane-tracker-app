@@ -35,8 +35,8 @@ private const val SWEEP_MS = 6000L
 fun RadarScreen(scene: Scene) {
     val second by rememberNow(1000)
     val nearest = remember { Nearest() }
-    val list = scene.near(second)
-    val focus = nearest.of(list)
+    val list = scene.listed(second)
+    val focus = scene.focus(nearest, scene.near(second), second)
     val picture = rememberPicture(focus?.aircraft, scene.prefs.pictures)
     Row(Modifier.fillMaxSize().padding(horizontal = SafeX)) {
         Scope(scene, focus?.aircraft?.hex, Modifier.fillMaxHeight().padding(vertical = 10.dp).aspectRatio(1f))
@@ -44,7 +44,7 @@ fun RadarScreen(scene: Scene) {
             NearestSummary(scene, focus)
             if (picture != null) PictureFrame(picture, 320.dp, 112.dp, Modifier.padding(top = 10.dp))
             Spacer(Modifier.height(if (picture != null) 10.dp else 22.dp))
-            TrafficList(scene, list.filter { it !== focus }.take(if (picture != null) 3 else 6), Modifier.weight(1f).clipToBounds())
+            TrafficList(scene, list, if (picture != null) 3 else 6, Modifier.weight(1f).clipToBounds())
         }
     }
 }
@@ -117,7 +117,7 @@ private fun Scope(scene: Scene, focus: String?, modifier: Modifier) {
             val alpha = if (s.aircraft.hex == focus || !prefs.sweep) 1f else (1 - 0.4 * behind).toFloat()
             Mark(s, at(s.bearing, s.distance), ((s.aircraft.track ?: 0.0) - up).toFloat(), alpha)
         }
-        aircraftWithLabels(marks, focus, measurer, labels, Rect(Offset.Zero, size), prefs)
+        aircraftWithLabels(marks, focus, measurer, labels, Rect(Offset.Zero, size), prefs, selected = scene.selected)
         // Airport names give way to aircraft.
         if (airports.size <= 14) for (a in airports) {
             val p = at(a.position) + Offset(0f, 5.dp.toPx())

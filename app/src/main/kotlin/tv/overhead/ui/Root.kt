@@ -19,6 +19,7 @@ import android.os.SystemClock
 import kotlinx.coroutines.delay
 import tv.overhead.SearchState
 import tv.overhead.SkyState
+import tv.overhead.Watch
 import tv.overhead.data.*
 import tv.overhead.model.Geo
 
@@ -26,7 +27,7 @@ import tv.overhead.model.Geo
 fun Root(
     prefs: Prefs, sky: SkyState, search: SearchState, update: ((Prefs) -> Prefs) -> Unit,
     onDevice: () -> Unit, onSearch: (String) -> Unit, onPick: (Place) -> Unit,
-    updates: UpdateState = UpdateState.Unknown, onUpdate: () -> Unit = {},
+    updates: UpdateState = UpdateState.Unknown, onUpdate: () -> Unit = {}, onWatch: (Watch?) -> Unit = {},
 ) {
     if (Ink.theme != prefs.theme) Ink.theme = prefs.theme
     var settingUp by remember { mutableStateOf(!prefs.ready) }
@@ -34,21 +35,32 @@ fun Root(
         BackHandler(enabled = prefs.ready) { settingUp = false }
         Setup(search, onDevice, onSearch, { onPick(it); settingUp = false }, { update { it.copy(demo = true) }; settingUp = false })
     } else {
-        Displays(prefs, sky, update, { settingUp = true }, updates, onUpdate)
+        Displays(prefs, sky, update, { settingUp = true }, updates, onUpdate, onWatch)
     }
 }
 
 @Composable
-private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> Unit, changePlace: () -> Unit, updates: UpdateState, onUpdate: () -> Unit) {
-    val scene = Scene(sky, prefs)
+private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> Unit, changePlace: () -> Unit, updates: UpdateState, onUpdate: () -> Unit, onWatch: (Watch?) -> Unit) {
+    // The aircraft chosen with up and down, and whether the map is following it.
+    var chosen by remember { mutableStateOf<String?>(null) }
+    var chosenName by remember { mutableStateOf("") }
+    var follow by remember { mutableStateOf(false) }
+    var cameFrom by remember { mutableStateOf<Mode?>(null) }
+    var order by remember { mutableStateOf(emptyList<String>()) }
+    var steppedAt by remember { mutableLongStateOf(Long.MIN_VALUE / 2) }
+    val following = follow && chosen != null && prefs.mode == Mode.MAP
+    val scene = Scene(sky, prefs, chosen, following, order)
     val focus = remember { FocusRequester() }
     var menu by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf(Page.MAIN) }
     var selected by remember { mutableIntStateOf(0) }
     var resetting by remember { mutableStateOf(false) }
-    var pinned by remember { mutableStateOf<String?>(null) }
     var presses by remember { mutableIntStateOf(0) }
     var strip by remember { mutableStateOf(true) }
+    /** What the strip says instead of the list of displays. */
+    var hint by remember { mutableStateOf<String?>(null) }
+    var leaving by remember { mutableStateOf(false) }
+    fun say(text: String?) { hint = text; leaving = false; presses++ }
     fun go(to: Page) {
         // Going back lands on the line that led here.
         selected = if (to == Page.MAIN && page != Page.MAIN) mainMenu(prefs, update) {}.indexOfFirst { it.page == page } else 0
@@ -65,21 +77,59 @@ private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> 
     }
 
     LaunchedEffect(Unit) { focus.requestFocus() }
-    LaunchedEffect(presses) { strip = true; delay(4500); strip = false }
-    LaunchedEffect(prefs.mode) { pinned = null }
-    LaunchedEffect(prefs.rotateMinutes, presses, menu) {
-        while (prefs.rotateMinutes > 0 && !menu) {
+    LaunchedEffect(presses) { strip = true; delay(if (leaving) 3000 else 4500); strip = false; leaving = false }
+    LaunchedEffect(prefs.mode) { if (prefs.mode != Mode.MAP) follow = false }
+    LaunchedEffect(chosen, following) { onWatch(chosen?.let { Watch(it, following) }) }
+    val latest by rememberUpdatedState(scene)
+    LaunchedEffect(Unit) {
+        while (true) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - steppedAt > 5_000) order = latest.near(now).map { it.aircraft.hex }
+            delay(5_000)
+        }
+    }
+    LaunchedEffect(sky.tracks, chosen) {
+        if (chosen != null && chosen !in sky.tracks) {
+            chosen = null
+            follow = false
+            say("Lost the signal from $chosenName")
+        }
+    }
+    LaunchedEffect(prefs.rotateMinutes, presses, menu, following) {
+        while (prefs.rotateMinutes > 0 && !menu && !following) {
             delay(prefs.rotateMinutes * 60_000L)
             update { it.copy(mode = it.nextInRotation() ?: it.mode) }
         }
     }
-    BackHandler(enabled = menu) { if (page == Page.MAIN) menu = false else go(Page.MAIN) }
+    // Once leaving, the next press goes to Android, which closes the app.
+    BackHandler(enabled = menu || chosen != null || !leaving) {
+        when {
+            menu -> if (page == Page.MAIN) menu = false else go(Page.MAIN)
+            chosen != null -> {
+                val back = cameFrom
+                if (following && back != null) update { it.copy(mode = back) }
+                chosen = null
+                follow = false
+                say(null)
+                strip = false
+            }
+            else -> { say("Press Back again to leave Overhead"); leaving = true }
+        }
+    }
 
     fun step(by: Int) {
-        val list = scene.near(SystemClock.elapsedRealtime())
+        val now = SystemClock.elapsedRealtime()
+        val list = scene.listed(now).filter { prefs.mode != Mode.SKY || it.elevation > 0 }
         if (list.isEmpty()) return
-        val i = (list.indexOfFirst { it.aircraft.hex == pinned }.coerceAtLeast(0) + by).coerceIn(0, list.lastIndex)
-        pinned = if (i == 0) null else list[i].aircraft.hex
+        // The first press picks the nearest, whichever way it was, except where that one is already shown on its
+        // own. After that the list goes round.
+        val at = list.indexOfFirst { it.aircraft.hex == chosen }.let { if (it < 0 && prefs.mode == Mode.SPOTLIGHT) 0 else it }
+        val a = list[if (at < 0) 0 else Math.floorMod(at + by, list.size)].aircraft
+        chosen = a.hex
+        chosenName = a.label
+        order = list.map { it.aircraft.hex }
+        steppedAt = now
+        say(if (following) "Following ${a.label}. Back stops following." else "OK follows ${a.label} on the map. Back clears the selection.")
     }
 
     fun onKey(e: KeyEvent): Boolean {
@@ -102,12 +152,16 @@ private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> 
             }
             return true
         }
-        presses++
         when {
-            ok || open -> { menu = true; page = Page.MAIN; selected = 0; resetting = false }
-            dx != 0 -> update { it.copy(mode = Mode.entries[Math.floorMod(it.mode.ordinal + dx, Mode.entries.size)]) }
-            prefs.mode == Mode.SPOTLIGHT -> step(dy)
-            else -> update { it.copy(rangeIndex = (it.rangeIndex - dy).coerceIn(0, 4)) }
+            ok && chosen != null -> {
+                cameFrom = if (following) cameFrom else prefs.mode.takeIf { it != Mode.MAP }
+                follow = !following
+                if (follow) update { it.copy(mode = Mode.MAP) }
+                say(if (follow) "Following $chosenName. Back stops following." else "OK follows $chosenName on the map. Back clears the selection.")
+            }
+            ok || open -> { say(null); menu = true; page = Page.MAIN; selected = 0; resetting = false }
+            dx != 0 -> { say(null); update { it.copy(mode = Mode.entries[Math.floorMod(it.mode.ordinal + dx, Mode.entries.size)]) } }
+            else -> step(dy)
         }
         return true
     }
@@ -124,7 +178,7 @@ private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> 
                     Mode.RADAR -> RadarScreen(scene)
                     Mode.MAP -> MapScreen(scene)
                     Mode.SKY -> SkyScreen(scene)
-                    Mode.SPOTLIGHT -> SpotlightScreen(scene, pinned)
+                    Mode.SPOTLIGHT -> SpotlightScreen(scene)
                     Mode.BOARD -> BoardScreen(scene)
                 }
             }
@@ -134,7 +188,9 @@ private fun Displays(prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> 
             val dark = remember(scene.home, minute) { Geo.sunElevation(scene.home.position, System.currentTimeMillis()) < -4 }
             if (dark) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)))
         }
-        AnimatedVisibility(strip && !menu, Modifier.align(Alignment.BottomCenter).padding(bottom = SafeY), enter = fadeIn(), exit = fadeOut()) { ModeStrip(prefs.mode, (updates as? UpdateState.Available)?.release) }
+        AnimatedVisibility(strip && !menu, Modifier.align(Alignment.BottomCenter).padding(bottom = SafeY), enter = fadeIn(), exit = fadeOut()) {
+            hint?.let { Hint(it) } ?: ModeStrip(prefs.mode, chosen != null, (updates as? UpdateState.Available)?.release)
+        }
         AnimatedVisibility(menu, Modifier.align(Alignment.CenterEnd), enter = slideInHorizontally(tween(220)) { it }, exit = slideOutHorizontally(tween(180)) { it }) {
             Menu(page, items, selected.coerceAtMost(items.lastIndex))
         }

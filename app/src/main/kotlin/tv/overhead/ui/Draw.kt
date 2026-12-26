@@ -7,6 +7,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -93,15 +94,29 @@ class Labeller {
     }
 }
 
+/** The corners of a square around something, like a camera's viewfinder. */
+private fun DrawScope.corners(at: Offset, half: Float, backdrop: Boolean) {
+    val arm = half * 0.55f
+    val path = Path().apply {
+        for (x in listOf(-1, 1)) for (y in listOf(-1, 1)) {
+            moveTo(at.x + x * half, at.y + y * (half - arm))
+            lineTo(at.x + x * half, at.y + y * half)
+            lineTo(at.x + x * (half - arm), at.y + y * half)
+        }
+    }
+    if (backdrop) drawPath(path, Ink.black.copy(alpha = 0.75f), style = Stroke(5.dp.toPx()))
+    drawPath(path, Ink.text, style = Stroke(2.5.dp.toPx()))
+}
+
 /** One aircraft ready to draw: where it is on screen, which way it points and how strongly to show it. */
 class Mark(val s: Sighting, val at: Offset, val heading: Float, val alpha: Float = 1f, val withLabel: Boolean = true)
 
 /**
  * Draws all the aircraft, then a two-line label for each: who it is, then how high. The focused
- * aircraft is drawn on top and gets first choice of label position.
+ * aircraft is drawn on top and gets first choice of label position. The [selected] one has a frame around it.
  */
 fun DrawScope.aircraftWithLabels(
-    marks: List<Mark>, focus: String?, m: TextMeasurer, labels: Labeller, bounds: Rect, prefs: Prefs, backdrop: Boolean = false,
+    marks: List<Mark>, focus: String?, m: TextMeasurer, labels: Labeller, bounds: Rect, prefs: Prefs, backdrop: Boolean = false, selected: String? = null,
 ) {
     val order = marks.sortedByDescending { it.s.aircraft.hex == focus }
     fun sizeOf(k: Mark) = (if (k.s.aircraft.hex == focus) 30.dp else if (k.s.aircraft.shape == Shape.JET) 22.dp else 18.dp).toPx() * (1 + (prefs.labelScale - 1) * 0.7f)
@@ -116,6 +131,12 @@ fun DrawScope.aircraftWithLabels(
         aircraft(shape, k.at, k.heading, sizeOf(k), colorOf(k).copy(alpha = k.alpha))
         labels.reserve(Rect(k.at, sizeOf(k) * 0.4f))
     }
+    val frame = 5.dp.toPx()
+    marks.firstOrNull { it.s.aircraft.hex == selected }?.let {
+        val half = sizeOf(it) / 2 + frame
+        corners(it.at, half, backdrop)
+        labels.reserve(Rect(it.at, half + 3.dp.toPx()))
+    }
     val style = Type.small.let { it.copy(fontSize = it.fontSize * prefs.labelScale) }
     for (k in order) {
         if (!k.withLabel) continue
@@ -127,7 +148,7 @@ fun DrawScope.aircraftWithLabels(
         val arrow = if (climb > 400) " ↑" else if (climb < -400) " ↓" else ""
         val alt = if (prefs.labels == LabelStyle.NAME) null else m.measure(prefs.measures.altitude(a.altitudeFt) + arrow, style.copy(color = if (focused) Ink.text else colorOf(k)))
         val box = Size(maxOf(name.size.width, alt?.size?.width ?: 0).toFloat(), (name.size.height + (alt?.size?.height ?: 0)).toFloat())
-        val p = labels.place(a.hex, k.at, sizeOf(k) * 0.62f, box, bounds, must = focused) ?: continue
+        val p = labels.place(a.hex, k.at, if (a.hex == selected) sizeOf(k) / 2 + frame + 6.dp.toPx() else sizeOf(k) * 0.62f, box, bounds, must = focused) ?: continue
         if (backdrop) {
             val pad = 4.dp.toPx()
             drawRoundRect(Ink.black.copy(alpha = 0.72f), Offset(p.x - pad, p.y - pad / 2), Size(box.width + 2 * pad, box.height + pad), CornerRadius(pad))

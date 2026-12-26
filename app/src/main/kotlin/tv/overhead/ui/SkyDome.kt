@@ -45,7 +45,7 @@ fun SkyScreen(scene: Scene) {
     val second by rememberNow(1000)
     val nearest = remember { Nearest() }
     val list = scene.near(second).filter { it.elevation > 0 }
-    val focus = nearest.of(list)
+    val focus = scene.focus(nearest, list, second)
     val picture = rememberPicture(focus?.aircraft, scene.prefs.pictures)
     Row(Modifier.fillMaxSize().padding(horizontal = SafeX)) {
         Dome(scene, focus?.aircraft?.hex, Modifier.fillMaxHeight().padding(vertical = 10.dp).aspectRatio(1f))
@@ -117,6 +117,6 @@ private fun Dome(scene: Scene, focus: String?, modifier: Modifier) {
             }
             Mark(s, p, heading, withLabel = s.aircraft.hex == focus || s.elevation > 6)
         }
-        aircraftWithLabels(marks, focus, measurer, labels, Rect(Offset.Zero, size), scene.prefs)
+        aircraftWithLabels(marks, focus, measurer, labels, Rect(Offset.Zero, size), scene.prefs, selected = scene.selected)
     }
 }

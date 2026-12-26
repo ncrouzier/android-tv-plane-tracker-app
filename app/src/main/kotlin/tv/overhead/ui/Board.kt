@@ -18,7 +18,11 @@ private const val FLAPS = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 @Composable
 fun BoardScreen(scene: Scene) {
     val tick by rememberNow(5000) // a board that changes every second is tiring to read
-    val list = remember(tick, scene.sky.source, scene.sky.updatedAt == null, scene.prefs, scene.home) { scene.near(tick) }.take(ROWS)
+    val all = remember(tick, scene.sky.source, scene.sky.updatedAt == null, scene.prefs, scene.home, scene.order) { scene.listed(tick) }
+    // Turns a whole page at a time, so that the letters only riffle when they have to.
+    val page = all.indexOfFirst { it.aircraft.hex == scene.selected }.coerceAtLeast(0) / ROWS
+    val first = (page * ROWS).coerceAtMost((all.size - ROWS).coerceAtLeast(0)) // the last page is a full one
+    val list = all.drop(first).take(ROWS)
     val u = scene.prefs.measures
     Column(Modifier.fillMaxSize().padding(horizontal = SafeX).padding(top = 70.dp)) {
         if (list.isEmpty()) {
@@ -37,7 +41,7 @@ fun BoardScreen(scene: Scene) {
                 "${u.distance(s.distance)} ${Geo.compassShort(s.bearing)}",
                 scene.sky.seen[a.hex]?.toString() ?: "",
             )
-            Line(Modifier.background(if (i % 2 == 0) Ink.panel else Color.Transparent).height(41.dp)) { w, c ->
+            Line(Modifier.background(if (i % 2 == 0) Ink.panel else Color.Transparent).selection(a != null && a.hex == scene.selected).height(41.dp)) { w, c ->
                 val color = when {
                     a?.emergency == true -> Ink.red
                     c == 1 && r == null -> Ink.dim
@@ -47,6 +51,7 @@ fun BoardScreen(scene: Scene) {
                 Flap(cells[c].uppercase(), color, w)
             }
         }
+        if (all.size > ROWS) Label("${first + 1} to ${first + list.size} of ${all.size}", Type.small, Modifier.padding(start = 12.dp, top = 8.dp))
     }
 }
 

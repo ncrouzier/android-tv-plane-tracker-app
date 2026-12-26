@@ -34,10 +34,10 @@ only if:
 
 ## Options
 
-Press OK for the menu:
+Press Menu, or OK while no aircraft is selected:
 
 - **Colors:** six themes, and dimming after sunset
-- **Map and radar:** map zoom and style, where the info box goes, radar sweep, airports, and the direction you face
+- **Map and radar:** map zoom and style, where the info box goes and its size, radar sweep, airports, and the direction you face
 - **Aircraft:** which to show, a minimum altitude, labels, sizes and trails
 - **Units:** a ready-made set, or altitude, speed and distance separately
 - **Automatic display:** how often to change, and which displays to include
@@ -46,9 +46,13 @@ Press OK for the menu:
 ## Remote
 
 - Left and right: change display
-- Up and down: change range (in Spotlight, step through aircraft)
-- OK: menu
-- Back: close the menu, or leave the app
+- Up and down: select an aircraft, stepping through all those in range from the nearest. A frame marks it, and the lists
+  on Radar and Board scroll to it
+- OK: follow the selected aircraft, keeping it in the middle of the map. With none selected, open the menu
+- Menu: open the menu
+- Back: close the menu, or stop following and clear the selection. With none selected, press it twice to leave the app
+
+The range is in the menu. A followed aircraft is tracked past your range for as long as someone receives it.
 
 Set "Direction you face when watching" to have Sky and Spotlight describe directions relative to your sofa
 ("Look behind you, to the left, 40° up").
@@ -111,7 +115,8 @@ selling the app. Positions come from volunteers' receivers, so coverage varies, 
 Routes come from a callsign database: ones that do not fit the aircraft's position are hidden, but the rest can
 still be out of date.
 
-The position sent to the flight-data services is rounded to two decimals (about 1 km). Place searches go to
+The position sent to the flight-data services is rounded to two decimals (about 1 km). While you follow an aircraft that
+is far away, they are also asked about the area around it. Place searches go to
 Open-Meteo, and map requests show OpenStreetMap roughly which area is on screen.
 
 The drawings in `app/src/main/assets/drawings.txt` are adapted from

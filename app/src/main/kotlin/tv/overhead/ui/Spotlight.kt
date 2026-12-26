@@ -20,14 +20,15 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** One aircraft, big enough to read from the far side of the room. [pinned] overrides the nearest. */
+/** One aircraft, big enough to read from the far side of the room: the selected one, or the nearest. */
 @Composable
-fun SpotlightScreen(scene: Scene, pinned: String?) {
+fun SpotlightScreen(scene: Scene) {
     val second by rememberNow(1000)
     val nearest = remember { Nearest() }
-    val list = scene.near(second)
-    val auto = nearest.of(list)
-    val s = list.firstOrNull { it.aircraft.hex == pinned } ?: auto
+    val list = scene.listed(second)
+    val near = scene.near(second)
+    val auto = nearest.of(near)
+    val s = scene.focus(nearest, near, second)
     val (zenith, horizon) = rememberSky(scene)
     Box(
         Modifier.fillMaxSize()
@@ -47,10 +48,11 @@ fun SpotlightScreen(scene: Scene, pinned: String?) {
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 val lead = when {
                     a.emergency -> "Emergency code ${a.squawk}"
-                    s === auto -> "Nearest to you"
-                    else -> "Number ${list.indexOf(s) + 1} of ${list.size} nearby"
+                    s.aircraft.hex == auto?.aircraft?.hex -> "Nearest to you"
+                    list.none { it.aircraft.hex == a.hex } -> "Out of range"
+                    else -> "Number ${list.indexOfFirst { it.aircraft.hex == a.hex } + 1} of ${list.size} nearby"
                 }
-                Label(lead, Type.body, color = if (a.emergency) Ink.red else if (s === auto) Ink.magenta else soft)
+                Label(lead, Type.body, color = if (a.emergency) Ink.red else if (s.aircraft.hex == auto?.aircraft?.hex) Ink.magenta else soft)
                 Label(a.label, Type.huge)
                 Label(listOfNotNull(airlineOf(a, route), a.typeName).joinToString(", ").ifEmpty { "Unidentified aircraft" }, Type.head, maxLines = 2)
                 Spacer(Modifier.weight(1f))

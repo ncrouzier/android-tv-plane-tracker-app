@@ -65,7 +65,7 @@ fun StatusBar(scene: Scene, modifier: Modifier = Modifier) {
 
 /** Shown for a few seconds after a button press, then gets out of the way. */
 @Composable
-fun ModeStrip(mode: Mode, update: Release?, modifier: Modifier = Modifier) {
+fun ModeStrip(mode: Mode, selected: Boolean, update: Release?, modifier: Modifier = Modifier) {
     Column(
         modifier.background(Ink.black.copy(alpha = 0.92f), RoundedCornerShape(8.dp)).border(1.dp, Ink.line, RoundedCornerShape(8.dp)).padding(horizontal = 22.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -73,14 +73,17 @@ fun ModeStrip(mode: Mode, update: Release?, modifier: Modifier = Modifier) {
         Row(horizontalArrangement = Arrangement.spacedBy(26.dp)) {
             for (m in Mode.entries) Label(m.title, Type.head, color = if (m == mode) Ink.cyan else Ink.dim)
         }
-        Label(
-            if (mode == Mode.SPOTLIGHT) "Left and right change display. Up and down step through aircraft. OK opens the menu."
-            else "Left and right change display. Up and down change range. OK opens the menu.",
-            Type.small, Modifier.padding(top = 6.dp),
-        )
+        Label("Left and right change display. Up and down choose an aircraft. " + if (selected) "OK follows it on the map." else "OK or Menu opens the menu.", Type.small, Modifier.padding(top = 6.dp))
         if (update != null) Label("Version ${update.name} is ready. Install it from the menu.", Type.small, Modifier.padding(top = 4.dp), Ink.green)
     }
 }
+
+/** One line at the bottom that says what the buttons do now. */
+@Composable
+fun Hint(text: String) = Label(
+    text, Type.small,
+    Modifier.background(Ink.black.copy(alpha = 0.92f), RoundedCornerShape(8.dp)).border(1.dp, Ink.line, RoundedCornerShape(8.dp)).padding(horizontal = 18.dp, vertical = 7.dp), Ink.text,
+)
 
 /** The last line of the menu: which version this is, and any newer one. */
 fun versionItem(state: UpdateState, open: () -> Unit) = MenuItem(

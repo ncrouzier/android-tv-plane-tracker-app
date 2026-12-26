@@ -36,6 +36,7 @@ class ScreenTest {
     private var sky by mutableStateOf(SkyState())
     private var search by mutableStateOf<SearchState>(SearchState.Idle)
     private var picked: Place? = null
+    private var watched: Watch? = null
     private var searched: String? = null
 
     @Before fun setUp() { 
@@ -55,7 +56,7 @@ class ScreenTest {
 
     private fun start(p: Prefs, s: SkyState? = null) {
         prefs = p; sky = s ?: demoSky()
-        rule.setContent { Root(prefs, sky, search, { prefs = it(prefs) }, {}, { searched = it }, { picked = it }) }
+        rule.setContent { Root(prefs, sky, search, { prefs = it(prefs) }, {}, { searched = it }, { picked = it }, onWatch = { watched = it }) }
         settle()
     }
 
@@ -146,7 +147,7 @@ class ScreenTest {
         for (m in listOf(Mode.RADAR, Mode.SPOTLIGHT, Mode.BOARD)) { prefs = prefs.copy(mode = m); settle(1500); settle(1500); shoot("live-" + m.name.lowercase()) }
     }
 
-    @Test fun strip() { start(Prefs(demo = true)); shoot("strip"); rule.onNodeWithText("OK opens the menu", substring = true).assertExists(); settle(5500); rule.onNodeWithText("OK opens the menu", substring = true).assertDoesNotExist() }
+    @Test fun strip() { start(Prefs(demo = true)); shoot("strip"); rule.onNodeWithText("opens the menu", substring = true).assertExists(); settle(5500); rule.onNodeWithText("opens the menu", substring = true).assertDoesNotExist() }
 
     @Test fun quietSky() {
         start(Prefs(place = Place("Leeds", "", LatLon(53.8, -1.55), 0.0)), SkyState(source = "x", updatedAt = SystemClock.elapsedRealtime()))
@@ -160,12 +161,13 @@ class ScreenTest {
         start(Prefs(demo = true))
         press(KeyEvent.KEYCODE_DPAD_RIGHT); assertEquals(Mode.MAP, prefs.mode)
         press(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_LEFT); assertEquals(Mode.BOARD, prefs.mode)
-        press(KeyEvent.KEYCODE_DPAD_UP); assertEquals(3, prefs.rangeIndex)
+        press(KeyEvent.KEYCODE_DPAD_UP); assertEquals(2, prefs.rangeIndex) // up and down no longer zoom
+        back()
         press(KeyEvent.KEYCODE_DPAD_CENTER); rule.onNodeWithText("Menu").assertExists()
         shoot("menu")
         openPage(Page.MAP); press(KeyEvent.KEYCODE_DPAD_RIGHT); assertEquals(1.5, prefs.mapZoom, 0.0); assertEquals(Mode.MAP, prefs.mode)
         rule.onNodeWithText("Top of the radar").assertDoesNotExist()
-        repeat(5) { press(KeyEvent.KEYCODE_DPAD_DOWN) }; press(KeyEvent.KEYCODE_DPAD_RIGHT); assertEquals(0, prefs.facing)
+        repeat(6) { press(KeyEvent.KEYCODE_DPAD_DOWN) }; press(KeyEvent.KEYCODE_DPAD_RIGHT); assertEquals(0, prefs.facing)
         rule.onNodeWithText("Top of the radar").assertIsDisplayed(); shoot("menu-map")
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }; settle()
         rule.onNodeWithText("Menu").assertExists() // back goes up a page first
@@ -221,6 +223,58 @@ class ScreenTest {
             val clock = rule.onNodeWithText("Demo traffic, not real flights").fetchSemanticsNode().boundsInRoot
             assertFalse("$b covers the status", r.overlaps(clock) || (b == MapBox.TOP_RIGHT && r.top < clock.bottom))
         }
+    }
+
+    private val up = KeyEvent.KEYCODE_DPAD_UP; private val down = KeyEvent.KEYCODE_DPAD_DOWN; private val ok = KeyEvent.KEYCODE_DPAD_CENTER
+    private fun listed() = Scene(sky, prefs).near(SystemClock.elapsedRealtime()).map { it.aircraft }
+
+    @Test fun selectsAndFollows() {
+        start(Prefs(demo = true)); val list = listed()
+        press(down); assertEquals(Watch(list[0].hex, false), watched)
+        press(down, down); assertEquals(list[2].hex, watched!!.hex); rule.onNodeWithText("Selected, 3 of ${list.size}").assertIsDisplayed(); shoot("select-radar")
+        press(up, up, up); assertEquals(list.last().hex, watched!!.hex); shoot("select-radar-last") // goes round
+        press(KeyEvent.KEYCODE_DPAD_LEFT); assertEquals(Mode.BOARD, prefs.mode); assertEquals(list.last().hex, watched!!.hex); settle(1500); shoot("select-board")
+        press(ok); settle(); assertEquals(Mode.MAP, prefs.mode); assertEquals(Watch(list.last().hex, true), watched)
+        rule.onNodeWithText("Following, ${list.size} of ${list.size}").assertIsDisplayed(); shoot("follow")
+        press(down); assertEquals(Watch(list[0].hex, true), watched); shoot("follow-next")
+        press(ok); assertEquals(Watch(list[0].hex, false), watched); press(ok); assertTrue(watched!!.follow)
+        back(); settle(); assertNull(watched); rule.onNodeWithText("Nearest").assertIsDisplayed(); assertFalse(rule.activity.isFinishing)
+    }
+
+    @Test fun backReturnsToWhereFollowingStarted() {
+        start(Prefs(demo = true, mode = Mode.SKY)); press(down); shoot("select-sky"); press(ok); assertEquals(Mode.MAP, prefs.mode)
+        back(); assertEquals(Mode.SKY, prefs.mode); assertNull(watched)
+    }
+
+    @Test fun leavingTakesTwoPresses() {
+        start(Prefs(demo = true)); press(down); back(); assertNull(watched)
+        back(); rule.onNodeWithText("Press Back again to leave Overhead").assertIsDisplayed(); shoot("leaving"); assertFalse(rule.activity.isFinishing)
+        settle(4000); back(); assertFalse(rule.activity.isFinishing) // too late, so it asks again
+        press(down); back(); back(); assertFalse(rule.activity.isFinishing) // any other button starts over
+        back(); assertTrue(rule.activity.isFinishing)
+    }
+
+    @Test fun menuButtonWorksWithAnAircraftSelected() {
+        start(Prefs(demo = true)); press(down, KeyEvent.KEYCODE_MENU); rule.onNodeWithText("Menu").assertIsDisplayed()
+        back(); rule.onNodeWithText("Menu").assertDoesNotExist(); assertNotNull(watched)
+        back(); assertNull(watched); press(KeyEvent.KEYCODE_MENU); rule.onNodeWithText("Menu").assertIsDisplayed()
+        press(KeyEvent.KEYCODE_MENU); rule.onNodeWithText("Menu").assertDoesNotExist()
+    }
+
+    @Test fun lostAircraftIsLetGo() {
+        start(Prefs(demo = true)); val a = listed()[0]; press(down)
+        sky = sky.copy(tracks = sky.tracks - a.hex); settle(); settle()
+        rule.onNodeWithText("Lost the signal from ${a.label}").assertIsDisplayed(); assertNull(watched)
+    }
+
+    @Test fun boxSizes() {
+        start(Prefs(demo = true, mode = Mode.MAP)); settle(5000)
+        val widths = BoxSize.entries.map { z ->
+            prefs = prefs.copy(boxSize = z); settle(); shoot("boxsize-${z.name.lowercase()}")
+            rule.onNodeWithText("Nearest").fetchSemanticsNode().size.height
+        }
+        assertEquals(widths.sorted().distinct(), widths); assertEquals(BoxSize.MEDIUM, Prefs().boxSize)
+        prefs = prefs.copy(zoomIndex = 6); press(up, up); shoot("select-offscreen")
     }
 
     @Test fun drawings() {

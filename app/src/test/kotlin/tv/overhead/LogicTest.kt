@@ -7,6 +7,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import tv.overhead.data.*
 import tv.overhead.model.*
+import tv.overhead.ui.Scene
+import tv.overhead.ui.Nearest
 import tv.overhead.ui.domePoint
 import java.io.IOException
 import java.time.Instant
@@ -135,9 +137,27 @@ class LogicTest {
             o.edit().putBoolean("mapDetails", false).commit(); assertEquals(MapBox.NONE, Settings(o).prefs.value.mapBox)
         }
         val all = Prefs(theme = Theme.RED, units = Units.METRIC, altitudeUnits = Units.AVIATION, speedUnits = Units.IMPERIAL, rotateThrough = setOf(Mode.MAP), dimAfterDark = true, clock = Clock.H24,
-            zoomIndex = 5, mapStyle = MapStyle.COLOUR, mapBox = MapBox.TOP_RIGHT, sweep = false, airports = false, trails = false, labels = LabelStyle.NAME, labelSize = 2, traffic = Traffic.OTHER, minAltitudeFt = 5_000, pictures = Pictures.DRAWINGS)
+            zoomIndex = 5, mapStyle = MapStyle.COLOUR, mapBox = MapBox.TOP_RIGHT, boxSize = BoxSize.EXTRA, sweep = false, airports = false, trails = false, labels = LabelStyle.NAME, labelSize = 2, traffic = Traffic.OTHER, minAltitudeFt = 5_000, pictures = Pictures.DRAWINGS)
         org.robolectric.RuntimeEnvironment.getApplication().getSharedPreferences("options", 0).let { o -> Settings(o).update { all }; assertEquals(all, Settings(o).prefs.value) }
         val p = Settings(store).prefs.value
         assertEquals(Mode.SKY, p.mode); assertEquals(0, p.facing); assertEquals("Leeds", p.place!!.name); assertEquals(200_000.0, p.rangeMetres, 0.0)
+    }
+
+    @Test fun followedAircraftIsChasedOnlyPastTheEdge() {
+        val home = LatLon(51.5, -0.12)
+        assertNull(chase(home, 100_000.0, 40_000.0, null))
+        assertNull(chase(home, 100_000.0, 40_000.0, Geo.move(home, 90.0, 50_000.0)))
+        assertNotNull(chase(home, 100_000.0, 40_000.0, Geo.move(home, 90.0, 70_000.0)))
+    }
+
+    @Test fun listOrderHoldsStillAndKeepsTheSelected() {
+        fun at(hex: String, km: Double, alt: Int = 9_000) = hex to Track(Demo.aircraft(Demo.PLACE.position, 0)[0].copy(hex = hex, callsign = hex, position = Geo.move(Demo.PLACE.position, 0.0, km * 1000), positionAt = 0, altitudeFt = alt), listOf(Demo.PLACE.position))
+        val sky = SkyState(mapOf(at("a", 5.0), at("b", 3.0), at("c", 8.0), at("far", 80.0), at("low", 2.0, 500)))
+        val s = Scene(sky, Prefs(demo = true, minAltitudeFt = 1_000), order = listOf("a", "b"))
+        assertEquals(listOf("a", "b", "c"), s.listed(0).map { it.aircraft.hex })
+        assertEquals("b", s.focus(Nearest(), s.near(0), 0)!!.aircraft.hex)
+        val far = Scene(sky, Prefs(demo = true, minAltitudeFt = 1_000), selected = "far")
+        assertEquals("far", far.focus(Nearest(), far.near(0), 0)!!.aircraft.hex) // out of range, still told about
+        assertTrue(Scene(sky, Prefs(demo = true, minAltitudeFt = 1_000), selected = "low").near(0).any { it.aircraft.hex == "low" })
     }
 }

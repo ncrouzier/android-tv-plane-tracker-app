@@ -50,6 +50,8 @@ fun pageItems(page: Page, p: Prefs, update: Update): List<MenuItem> = when (page
         MenuItem("Map zoom", zoomText(p.mapZoom), { d -> update { it.copy(mode = Mode.MAP, zoomIndex = (it.zoomIndex + d).coerceIn(Prefs.ZOOMS.indices)) } }),
         MenuItem("Map style", p.mapStyle.title, { d -> update { it.copy(mode = Mode.MAP, mapStyle = cycle(MapStyle.entries, it.mapStyle, d)) } }),
         MenuItem("Info box on the map", p.mapBox.title, { d -> update { it.copy(mode = Mode.MAP, mapBox = cycle(MapBox.entries, it.mapBox, d)) } }),
+        if (p.mapBox == MapBox.NONE) null
+        else MenuItem("Size of the info box", p.boxSize.title, { d -> update { it.copy(mode = Mode.MAP, boxSize = BoxSize.entries[(it.boxSize.ordinal + d).coerceIn(BoxSize.entries.indices)]) } }),
         toggle("Radar sweep", p.sweep, update) { it.copy(sweep = !it.sweep) },
         toggle("Airports on the radar", p.airports, update) { it.copy(airports = !it.airports) },
         MenuItem(
