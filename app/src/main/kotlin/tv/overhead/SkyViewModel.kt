@@ -1,0 +1,180 @@
+package tv.overhead
+
+import android.annotation.SuppressLint
+import android.app.Application
+import android.content.Context
+import android.location.Location
+import android.location.LocationManager
+import android.os.SystemClock
+import androidx.core.location.LocationManagerCompat
+import android.os.CancellationSignal
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import tv.overhead.data.*
+import tv.overhead.model.*
+import kotlin.coroutines.resume
+
+data class SkyState(
+    val tracks: Map<String, Track> = emptyMap(),
+    val routes: Map<String, Route?> = emptyMap(),
+    val source: String? = null,
+    /** elapsedRealtime of the last good update, or null before the first. */
+    val updatedAt: Long? = null,
+    val failing: Boolean = false,
+) {
+    fun routeFor(s: Sighting): Route? {
+        val r = routes[s.aircraft.callsign] ?: return null
+        return r.takeIf { source == DEMO_SOURCE || it.plausibleFor(s.position) }
+    }
+
+    companion object { const val DEMO_SOURCE = "Demo" }
+}
+
+sealed interface SearchState {
+    data object Idle : SearchState
+    data object Busy : SearchState
+    data class Message(val text: String) : SearchState
+    data class Found(val places: List<Place>) : SearchState
+}
+
+class SkyViewModel(app: Application) : AndroidViewModel(app) {
+    val settings = Settings(app.getSharedPreferences("overhead", Context.MODE_PRIVATE))
+    private val feeds = Feeds()
+    private val _sky = MutableStateFlow(SkyState())
+    val sky: StateFlow<SkyState> = _sky
+    private val _search = MutableStateFlow<SearchState>(SearchState.Idle)
+    val search: StateFlow<SearchState> = _search
+    private var searchJob: Job? = null
+
+    /** Keeps the sky up to date until cancelled. Runs only while the app is on screen. */
+    suspend fun run() = coroutineScope {
+        launch { lookUpRoutes() }
+        settings.prefs
+            .map { Triple(it.demo, it.home, it.rangeMetres).takeIf { _ -> it.ready } }
+            .distinctUntilChanged()
+            .collectLatest { key ->
+                if (key == null) return@collectLatest
+                val (demo, home, range) = key
+                delay(400) // lets the range settle while a button is held
+                if (demo) runDemo(home) else runLive(home, range)
+            }
+    }
+
+    private suspend fun runDemo(home: Place) {
+        while (true) {
+            val now = SystemClock.elapsedRealtime()
+            _sky.update {
+                val old = if (it.source == SkyState.DEMO_SOURCE) it.tracks else emptyMap()
+                SkyState(Track.merge(old, Demo.aircraft(home.position, now), now), Demo.routes, SkyState.DEMO_SOURCE, now)
+            }
+            delay(5_000)
+        }
+    }
+
+    private suspend fun runLive(home: Place, range: Double) {
+        if (_sky.value.source == SkyState.DEMO_SOURCE) _sky.value = SkyState()
+        var failures = 0
+        while (true) {
+            try {
+                // The map is wider than the range circle, so fetch out to its corners.
+                val radius = (range * 2.1).coerceAtLeast(40_000.0)
+                val r = withContext(Dispatchers.IO) { feeds.near(home.position, radius, SystemClock::elapsedRealtime) }
+                val now = SystemClock.elapsedRealtime()
+                _sky.update { it.copy(tracks = Track.merge(it.tracks, r.aircraft, now), source = r.source, updatedAt = now, failing = false) }
+                failures = 0
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failures++
+                val now = SystemClock.elapsedRealtime()
+                _sky.update { it.copy(tracks = Track.merge(it.tracks, emptyList(), now), failing = true) }
+            }
+            // These services are run by volunteers: poll gently, and back off when something is wrong.
+            delay(if (failures == 0) 8_000L else minOf(10_000L * failures, 60_000L))
+        }
+    }
+
+    private suspend fun lookUpRoutes() {
+        while (true) {
+            val s = _sky.value
+            val home = settings.prefs.value.home
+            val next = if (s.source == null || s.source == SkyState.DEMO_SOURCE) null else
+                sightings(s.tracks.values, home.position, home.elevation, SystemClock.elapsedRealtime())
+                    .take(12).mapNotNull { it.aircraft.callsign }
+                    .firstOrNull { Types.isAirlineCallsign(it) && it !in s.routes }
+            if (next == null) {
+                delay(2_000)
+                continue
+            }
+            try {
+                val route = withContext(Dispatchers.IO) { Routes.find(next) }
+                _sky.update { if (it.source == SkyState.DEMO_SOURCE) it else it.copy(routes = trim(it.routes) + (next to route)) }
+                delay(500)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                delay(30_000)
+            }
+        }
+    }
+
+    private fun trim(m: Map<String, Route?>) = if (m.size < 400) m else m.entries.drop(200).associate { it.key to it.value }
+
+    fun update(change: (Prefs) -> Prefs) = settings.update(change)
+
+    fun setHome(place: Place) {
+        searchJob?.cancel()
+        _search.value = SearchState.Idle
+        if (settings.prefs.value.place?.position != place.position) _sky.value = SkyState()
+        settings.update { it.copy(place = place, demo = false) }
+    }
+
+    fun findPlace(query: String) {
+        if (query.isBlank()) return
+        startSearch {
+            val found = withContext(Dispatchers.IO) { Places.search(query) }
+            if (found.isEmpty()) SearchState.Message("Nothing found for “${query.trim()}”. Try a nearby town, or coordinates like 51.47, -0.45.")
+            else SearchState.Found(found)
+        }
+    }
+
+    fun locationDenied() {
+        searchJob?.cancel()
+        _search.value = SearchState.Message("Location permission is off. Search for your town instead.")
+    }
+
+    @SuppressLint("MissingPermission") // only called once the permission has been granted
+    fun useDeviceLocation() = startSearch {
+        val lm = getApplication<Application>().getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val providers = lm.getProviders(true)
+        val fix = providers.firstNotNullOfOrNull { p -> lm.getLastKnownLocation(p) }
+            ?: providers.filter { it != LocationManager.PASSIVE_PROVIDER }.firstNotNullOfOrNull { current(lm, it) }
+        if (fix == null) SearchState.Message("This device can’t tell where it is. Search for your town instead.")
+        else SearchState.Found(listOf(Place("This TV", "Location from the device", LatLon(fix.latitude, fix.longitude), if (fix.hasAltitude()) fix.altitude else 0.0)))
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun current(lm: LocationManager, provider: String): Location? = withTimeoutOrNull(15_000) {
+        suspendCancellableCoroutine { c ->
+            val cancel = CancellationSignal()
+            c.invokeOnCancellation { cancel.cancel() }
+            LocationManagerCompat.getCurrentLocation(lm, provider, cancel, { it.run() }) { if (c.isActive) c.resume(it) }
+        }
+    }
+
+    private fun startSearch(work: suspend () -> SearchState) {
+        searchJob?.cancel()
+        _search.value = SearchState.Busy
+        searchJob = viewModelScope.launch {
+            _search.value = try {
+                work()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                SearchState.Message("Couldn’t reach the search service. Check the TV’s internet connection and try again.")
+            }
+        }
+    }
+}

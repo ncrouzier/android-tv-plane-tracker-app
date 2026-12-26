@@ -1,0 +1,137 @@
+package tv.overhead.model
+
+import kotlin.math.exp
+import kotlin.math.min
+
+/** One aircraft as reported by a feed. [positionAt] is on the elapsedRealtime clock. */
+data class Aircraft(
+    val hex: String,
+    val callsign: String?,
+    val registration: String?,
+    val type: String?,
+    val description: String?,
+    val category: String?,
+    val position: LatLon,
+    val altitudeFt: Int?,
+    val geometricAltFt: Int?,
+    val speedKt: Double?,
+    val track: Double?,
+    val climbFpm: Int?,
+    val squawk: String?,
+    val military: Boolean,
+    val positionAt: Long,
+) {
+    val label get() = callsign ?: registration ?: hex.uppercase()
+    val emergency get() = squawk == "7500" || squawk == "7600" || squawk == "7700"
+    val typeName get() = Types.name(type) ?: description ?: type
+    val shape
+        get() = when {
+            category == "A7" || type in Types.HELICOPTERS -> Shape.HELICOPTER
+            category == "A1" || category?.startsWith("B") == true -> Shape.LIGHT
+            else -> Shape.JET
+        }
+}
+
+enum class Shape { JET, LIGHT, HELICOPTER }
+
+/**
+ * An aircraft plus what is needed to draw it smoothly: between reports it is carried
+ * forward along its track, and when a report disagrees with that guess the error is
+ * eased away instead of making the aircraft jump.
+ */
+data class Track(
+    val aircraft: Aircraft,
+    val trail: List<LatLon>,
+    private val offset: LatLon = LatLon(0.0, 0.0),
+    private val offsetAt: Long = 0,
+) {
+    fun positionAt(now: Long): LatLon {
+        val p = reckon(now)
+        val k = exp(-(now - offsetAt).coerceAtLeast(0) / EASE_MS)
+        return LatLon(p.lat + offset.lat * k, p.lon + offset.lon * k)
+    }
+
+    private fun reckon(now: Long): LatLon {
+        val a = aircraft
+        if (a.speedKt == null || a.track == null) return a.position
+        val seconds = min(now - a.positionAt, MAX_RECKON_MS).coerceAtLeast(0) / 1000.0
+        return Geo.move(a.position, a.track, a.speedKt * KT_TO_MS * seconds)
+    }
+
+    companion object {
+        private const val EASE_MS = 1500.0
+        private const val MAX_RECKON_MS = 45_000L
+        private const val DROP_MS = 60_000L
+        private const val TRAIL_POINTS = 60
+
+        fun merge(old: Map<String, Track>, reports: List<Aircraft>, now: Long): Map<String, Track> {
+            val out = LinkedHashMap<String, Track>()
+            // Keep aircraft that were missed by one or two updates.
+            old.values.filterTo(ArrayList()) { now - it.aircraft.positionAt < DROP_MS }
+                .forEach { out[it.aircraft.hex] = it }
+            for (a in reports) {
+                if (now - a.positionAt >= DROP_MS) continue
+                val prev = old[a.hex]
+                if (prev == null) {
+                    out[a.hex] = Track(a, listOf(a.position))
+                    continue
+                }
+                if (a.positionAt < prev.aircraft.positionAt) continue // an older report from another feed
+                val shown = prev.positionAt(now)
+                val fresh = Track(a, prev.trail).reckon(now)
+                val jump = Geo.distance(shown, fresh)
+                val moved = Geo.distance(prev.trail.last(), a.position) > 150
+                out[a.hex] = Track(
+                    aircraft = a,
+                    trail = if (moved) (prev.trail + a.position).takeLast(TRAIL_POINTS) else prev.trail,
+                    offset = if (jump < 20_000) LatLon(shown.lat - fresh.lat, shown.lon - fresh.lon) else LatLon(0.0, 0.0),
+                    offsetAt = now,
+                )
+            }
+            return out
+        }
+    }
+}
+
+/** An aircraft as seen from the TV at one moment. */
+data class Sighting(
+    val track: Track,
+    val position: LatLon,
+    val distance: Double,
+    val bearing: Double,
+    val elevation: Double,
+) {
+    val aircraft get() = track.aircraft
+}
+
+fun sightings(tracks: Collection<Track>, home: LatLon, homeElevation: Double, now: Long): List<Sighting> =
+    tracks.map { t ->
+        val p = t.positionAt(now)
+        val d = Geo.distance(home, p)
+        val alt = (t.aircraft.geometricAltFt ?: t.aircraft.altitudeFt ?: 0) * FT_TO_M
+        Sighting(t, p, d, Geo.bearing(home, p), Geo.elevation(d, alt - homeElevation))
+    }.sortedBy { it.distance }
+
+/** The nearest aircraft, sticking with [previous] until another is clearly closer. */
+fun pickNearest(previous: String?, list: List<Sighting>): Sighting? {
+    val first = list.firstOrNull() ?: return null
+    val held = list.firstOrNull { it.aircraft.hex == previous } ?: return first
+    return if (first.distance < held.distance * 0.85) first else held
+}
+
+data class Airport(val code: String, val city: String, val position: LatLon)
+
+data class Route(val airline: String?, val from: Airport, val to: Airport, val flightNumber: String? = null) {
+    /** Published routes are sometimes out of date. Only trust one the aircraft could plausibly be flying. */
+    fun plausibleFor(p: LatLon): Boolean {
+        val direct = Geo.distance(from.position, to.position)
+        val via = Geo.distance(from.position, p) + Geo.distance(p, to.position)
+        return via < direct * 1.25 + 150_000
+    }
+
+    fun progress(p: LatLon): Float {
+        val a = Geo.distance(from.position, p)
+        val b = Geo.distance(p, to.position)
+        return if (a + b < 1) 0f else (a / (a + b)).toFloat()
+    }
+}

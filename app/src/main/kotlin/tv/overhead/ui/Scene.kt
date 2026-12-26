@@ -1,0 +1,103 @@
+package tv.overhead.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import tv.overhead.SkyState
+import tv.overhead.data.Prefs
+import tv.overhead.model.*
+
+/** Everything a display needs to draw itself. */
+class Scene(val sky: SkyState, val prefs: Prefs) {
+    val home get() = prefs.home
+
+    /** Aircraft within range and above the horizon, nearest first. */
+    fun near(now: Long) = all(now).filter { it.distance <= prefs.rangeMetres }
+    fun all(now: Long) = sightings(sky.tracks.values, home.position, home.elevation, now)
+}
+
+/** Remembers which aircraft is nearest, so it does not flicker between two at similar distances. */
+class Nearest {
+    private var hex: String? = null
+    fun of(list: List<Sighting>): Sighting? = pickNearest(hex, list).also { hex = it?.aircraft?.hex }
+}
+
+fun lookPhrase(s: Sighting, facing: Int?): String {
+    val up = s.elevation
+    if (up >= 75) return "Look straight up"
+    val where = if (facing == null) Geo.compassName(s.bearing) else when (Math.floorMod(Math.round(Geo.angleDiff(s.bearing, facing.toDouble()) / 45).toInt(), 8)) {
+        0 -> "ahead, past the TV"
+        1 -> "ahead and to the right"
+        2 -> "right"
+        3 -> "behind you, to the right"
+        4 -> "behind you"
+        5 -> "behind you, to the left"
+        6 -> "left"
+        else -> "ahead and to the left"
+    }
+    return if (up < 5) "Look $where, low on the horizon" else "Look $where, ${up.toInt()}° up"
+}
+
+/** The operator, with the ticket number passengers know (BA178) when it can be told from the callsign. */
+fun airlineOf(a: Aircraft, r: Route?): String? {
+    val name = r?.airline ?: Types.airline(a.callsign) ?: return if (a.military) "Military" else null
+    // Callsigns with letters in the number, like EZY45QX, do not match the ticket.
+    val number = r?.flightNumber?.takeIf { a.callsign?.drop(3)?.all(Char::isDigit) == true }
+    return if (number == null) name else "$name $number"
+}
+
+/** The summary used beside the radar, sky and map: the nearest aircraft in full. */
+@Composable
+fun NearestSummary(scene: Scene, s: Sighting?, modifier: Modifier = Modifier) {
+    val u = scene.prefs.units
+    Column(modifier) {
+        if (s == null) {
+            EmptySky(scene)
+            return@Column
+        }
+        val a = s.aircraft
+        val route = scene.sky.routeFor(s)
+        Label("Nearest", Type.small, color = Ink.magenta)
+        Label(a.label, Type.title)
+        val who = listOfNotNull(airlineOf(a, route), a.typeName).joinToString(", ")
+        if (who.isNotEmpty()) Label(who, Type.body, maxLines = 2)
+        if (route != null) Label("${route.from.city} to ${route.to.city}", Type.body, Modifier.padding(top = 2.dp), Ink.cyan, maxLines = 2)
+        Spacer(Modifier.height(6.dp))
+        Label("${u.altitude(a.altitudeFt)}   ${u.speed(a.speedKt)}", Type.body)
+        Label("${u.distance(s.distance)} away. ${lookPhrase(s, scene.prefs.facing)}.", Type.body, color = Ink.dim, maxLines = 2)
+    }
+}
+
+@Composable
+fun EmptySky(scene: Scene) {
+    val waiting = scene.sky.updatedAt == null
+    Label(
+        when {
+            waiting && scene.sky.failing -> "No flight data"
+            waiting -> "Listening…"
+            else -> "Quiet sky"
+        }, Type.title,
+    )
+    Label(
+        when {
+            waiting && scene.sky.failing -> "Can’t reach the flight-data services. Trying again."
+            waiting -> "Looking for aircraft near ${scene.home.name}."
+            else -> "Nothing within ${scene.prefs.rangeLabel} right now. Press up for a wider range."
+        }, Type.body, Modifier.padding(top = 6.dp), Ink.dim, maxLines = 3,
+    )
+}
+
+@Composable
+fun TrafficList(scene: Scene, list: List<Sighting>, modifier: Modifier = Modifier) {
+    val u = scene.prefs.units
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        for (s in list) Row(verticalAlignment = Alignment.CenterVertically) {
+            Label(s.aircraft.label, Type.mono, Modifier.width(96.dp))
+            val r = scene.sky.routeFor(s)
+            Label(if (r != null) "${r.from.code}–${r.to.code}" else s.aircraft.type ?: "", Type.mono, Modifier.weight(1f), Ink.dim)
+            Label("${u.distance(s.distance)} ${Geo.compassShort(s.bearing)}", Type.mono, color = Ink.altitude(s.aircraft.altitudeFt))
+        }
+    }
+}

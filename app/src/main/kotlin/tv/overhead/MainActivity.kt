@@ -1,0 +1,41 @@
+package tv.overhead
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
+import tv.overhead.ui.Root
+
+class MainActivity : ComponentActivity() {
+    private val model: SkyViewModel by viewModels()
+    private val askLocation = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) model.useDeviceLocation() else model.locationDenied()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { model.run() } }
+        setContent {
+            val prefs by model.settings.prefs.collectAsStateWithLifecycle()
+            val sky by model.sky.collectAsStateWithLifecycle()
+            val search by model.search.collectAsStateWithLifecycle()
+            Root(prefs, sky, search, model::update, ::deviceLocation, model::findPlace, model::setHome)
+        }
+    }
+
+    private fun deviceLocation() {
+        val p = Manifest.permission.ACCESS_COARSE_LOCATION
+        if (checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED) model.useDeviceLocation() else askLocation.launch(p)
+    }
+}
