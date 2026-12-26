@@ -131,7 +131,7 @@ fun Menu(items: List<MenuItem>, selected: Int, modifier: Modifier = Modifier) {
             }
         }
         Spacer(Modifier.weight(1f))
-        Label("Flight data: adsb.lol, adsb.fi. Routes: adsbdb. Place search: Open-Meteo. Photos: Wikimedia Commons.", Type.small, Modifier.padding(start = 12.dp, bottom = SafeY), maxLines = 3)
+        Label("Flight data: adsb.lol, adsb.fi. Routes: adsbdb. Place search: Open-Meteo. Photos: airport-data.com.", Type.small, Modifier.padding(start = 12.dp, bottom = SafeY), maxLines = 3)
     }
 }
 

@@ -67,18 +67,18 @@ fun rememberPhoto(a: Aircraft?): Photo? {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                delay(60_000)
+                delay(300_000)
             }
         }
     }
     return photo
 }
 
-/** The whole picture at its own shape, with the credit that its licence asks for. */
+/** The whole picture at its own shape, with its credit. Small pictures stay small, so as not to blur. */
 @Composable
 fun PhotoFrame(photo: Photo, maxWidth: Dp, maxHeight: Dp, modifier: Modifier = Modifier) {
     val ratio = photo.image.width.toFloat() / photo.image.height
-    val width = min(maxWidth, maxHeight * ratio)
+    val width = min(min(maxWidth, maxHeight * ratio), (photo.image.width * 1.25f).dp)
     Column(modifier) {
         Image(photo.image, null, Modifier.size(width, width / ratio).clip(RoundedCornerShape(6.dp)))
         Label(photo.credit, Type.small.copy(fontSize = Type.small.fontSize * 0.8f), Modifier.widthIn(max = maxWidth).padding(top = 3.dp))

@@ -12,7 +12,8 @@ An Android TV / Google TV app that shows the aircraft flying above your TV, live
 | Spotlight | One aircraft, very large: airline, type, route, and which way to look to see it |
 | Board | An airport-style board with letters that riffle into place |
 
-Spotlight, Radar and Sky also show a photo of that exact aircraft, when Wikimedia Commons has one.
+Spotlight, Radar and Sky also show a photo of that exact aircraft, when airport-data.com has one, with
+the photographer credited.
 
 ## How often an aircraft has been seen
 
@@ -82,7 +83,7 @@ A local release build uses the debug key unless `SIGNING_KEY_FILE` (the `.p12` f
 | Origin and destination | adsbdb |
 | Place search | Open-Meteo |
 | Map | OpenStreetMap |
-| Photos of the exact aircraft | Wikimedia Commons, by registration |
+| Photos of the exact aircraft | airport-data.com, by transponder address, then registration. Photos of a different registration or type are refused |
 | Updates | GitHub releases |
 | Airports on the radar | OurAirports (bundled, public domain) |
 

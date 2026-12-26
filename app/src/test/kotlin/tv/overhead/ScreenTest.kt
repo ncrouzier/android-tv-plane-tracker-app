@@ -133,6 +133,7 @@ class ScreenTest {
         runBlocking {
             for (a in sightings(tracks.values, home.position, 20.0, now).map { it.aircraft }.filter { it.registration != null }.take(6)) {
                 val p = runCatching { Photos.of(a) }
+                println("LIVE found ${a.registration} ${a.typeName}: ${runCatching { Photos.find(a, Http::text) }}")
                 println("LIVE photo ${a.registration} ${a.type}: ${p.fold({ it?.let { "${it.image.width}x${it.image.height} ${it.credit}" } ?: "none" }, { "$it" })}")
                 kotlinx.coroutines.delay(1500)
             }
@@ -185,8 +186,8 @@ class ScreenTest {
         val base = demoSky()
         val tracks = base.tracks.mapValues { (_, t) -> t.copy(aircraft = t.aircraft.copy(registration = "G-TEST")) }
         sky = base.copy(tracks = tracks, seen = tracks.keys.withIndex().associate { (i, h) -> h to if (i == 0) 14 else i })
-        val b = Bitmap.createBitmap(640, 420, Bitmap.Config.ARGB_8888); b.eraseColor(0xFF7FA8C9.toInt())
-        val photo = Photo(b.asImageBitmap(), "Photo: A. Photographer, CC BY-SA 4.0, Wikimedia Commons")
+        val b = Bitmap.createBitmap(200, 133, Bitmap.Config.ARGB_8888); b.eraseColor(0xFF7FA8C9.toInt())
+        val photo = Photo(b.asImageBitmap(), "Photo: A. Photographer, airport-data.com")
         prefs = Prefs(demo = true, mode = Mode.SPOTLIGHT)
         rule.setContent { CompositionLocalProvider(LocalPhotos provides { photo }) { Root(prefs, sky, search, { prefs = it(prefs) }, {}, {}, {}) } }
         settle(6000); settle()

@@ -51,17 +51,37 @@ class SeenTest {
     }
     @Test fun ignoresMadeUpAddresses() = assertTrue(log.record(listOf(SeenLog.Heard("~2a4f11", "X", true)), emptyList(), now).isEmpty())
 
-    @Test fun picksTheNewestOutsidePhotoOfTheExactAircraft() {
-        fun page(title: String, date: String, w: Int = 3000) = """{"title":"File:$title","imageinfo":[{"width":$w,"height":2000,"mime":"image/jpeg","thumburl":"https://t/$date",
-            "extmetadata":{"Artist":{"value":"<a href='x'>Ann &amp; Bo</a>"},"LicenseShortName":{"value":"CC BY 2.0"},"DateTimeOriginal":{"value":"$date 10:00"}}}]}"""
-        val json = """{"query":{"pages":[${listOf(page("BA G-EUYF old.jpg", "2012-01-01"), page("G-EUYF new.jpg", "2022-01-01"), page("G-EUYF cockpit.jpg", "2024-01-01"),
-            page("G-EUYFX.jpg", "2025-01-01"), page("G-EUYF tall.jpg", "2025-02-02", 1000)).joinToString()}]}}"""
-        val f = Photos.parse(json, "G-EUYF", "Airbus A320")!!
-        assertEquals("https://t/2022-01-01", f.url); assertEquals("Photo: Ann & Bo, CC BY 2.0, Wikimedia Commons", f.credit)
-        assertNull(Photos.parse("""{"batchcomplete":true}""", "G-EUYF", null))
-        assertTrue(Photos.otherAircraft("Cessna 172", "Morris Air Boeing 737-3A4; N677AA"))
-        assertTrue(Photos.otherAircraft("Boeing 787-8", "Boeing 737 N1"))
-        assertFalse(Photos.otherAircraft("Airbus A321neo", "Airbus A321-251NX, G-NEOS"))
-        assertFalse(Photos.otherAircraft("Airbus A350-900", "B-18901 (30008404506).jpg"))
+    private fun plane(hex: String, reg: String?, type: String) = Feeds.parse(
+        """{"ac":[{"hex":"$hex","t":"$type","lat":51.5,"lon":-0.1,"alt_baro":9000,"seen_pos":1${if (reg == null) "" else ""","r":"$reg""""}}]}""", 0).single()
+
+    /** A stand-in for the site. [filed] maps an address to its registration and model there. */
+    private fun find(a: tv.overhead.model.Aircraft, filed: Map<String, Pair<String, String>> = emptyMap(), regs: Set<String> = emptySet()) = Photos.find(a) { url ->
+        val key = url.substringAfterLast('=')
+        when {
+            "ac_info" in url -> filed[key]?.let { """{"reg":"${it.first}","model":"${it.second}","status":200}""" }
+            key in filed || key in regs -> """{"status":200,"count":1,"data":[{"image":"https://i/$key.jpg","link":"https://l","photographer":"Ann"}]}"""
+            else -> null
+        } ?: throw HttpException(404)
+    }
+
+    @Test fun findsPhotosByAddressThenRegistration() {
+        val filed = mapOf("407959" to ("G-UZLK" to "2020 Airbus A320-251N"))
+        assertEquals(Photos.Found("https://i/407959.jpg", "Photo: Ann, airport-data.com"), find(plane("407959", "G-UZLK", "A20N"), filed))
+        assertEquals("https://i/G-TTNW.jpg", find(plane("4080e0", "G-TTNW", "A20N"), regs = setOf("G-TTNW"))!!.url)
+        assertNull(find(plane("4080e0", "G-TTNW", "A20N"))); assertNull(find(plane("407959", null, "A20N"), filed))
+    }
+
+    @Test fun refusesPhotosOfAnotherAircraft() {
+        assertNull(find(plane("a8f5ba", "N677AA", "C172"), mapOf("A8F5BA" to ("N677AA" to "1985 Boeing 737-3A4")), setOf("N677AA")))
+        assertNull(find(plane("407959", "G-UZLK", "A20N"), mapOf("407959" to ("G-OLDY" to "Airbus A320")), setOf("G-UZLK")))
+        assertNull(find(plane("000001", "G-ABCD", "C172"), mapOf("000001" to ("F-JUZM" to "Aveko VL-3"))))
+        assertTrue(Photos.otherType("Boeing 787-8", "2001 Boeing 737-800"))
+        for ((ours, theirs) in listOf("Airbus A321neo" to "2019 Airbus A321-251NX", "Airbus A220-300" to "Bombardier CSeries CS300", "Learjet 35" to "1977 Learjet 35A",
+            "Embraer 175" to "2015 Embraer 175LR (ERJ-170-200LR)", "Boeing 717" to "McDonnell Douglas 717-200")) assertFalse("$ours / $theirs", Photos.otherType(ours, theirs))
+    }
+
+    @Test fun aRefusalIsNotTakenAsNoPhoto() {
+        val a = Feeds.parse("""{"ac":[{"hex":"407959","r":"G-UZLK","lat":51.5,"lon":-0.1,"alt_baro":9000,"seen_pos":1}]}""", 0).single()
+        assertThrows(HttpException::class.java) { Photos.find(a) { throw HttpException(403) } }
     }
 }
