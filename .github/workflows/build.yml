@@ -23,7 +23,19 @@ jobs:
       - name: Test
         run: ./gradlew :app:testDebugUnitTest
       - name: Build
-        run: ./gradlew :app:assembleRelease
+        env:
+          SIGNING_KEY_BASE64: ${{ secrets.SIGNING_KEY_BASE64 }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          if [ -n "$SIGNING_KEY_BASE64" ]; then
+            export SIGNING_KEY_FILE="$RUNNER_TEMP/signing.p12"
+            trap 'rm -f "$SIGNING_KEY_FILE"' EXIT
+            printf %s "$SIGNING_KEY_BASE64" | base64 -d > "$SIGNING_KEY_FILE"
+            echo "::notice::Signed with the permanent key"
+          else
+            echo "::warning::No signing key in secrets, so this APK has a temporary key and cannot update an installed app"
+          fi
+          ./gradlew :app:assembleRelease
       - name: Save the APK
         uses: actions/upload-artifact@v7
         with:

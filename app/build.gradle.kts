@@ -16,14 +16,22 @@ android {
         versionCode = 1
         versionName = "1.0"
     }
+    // The permanent key, when SIGNING_KEY_FILE and SIGNING_KEY_PASSWORD are set (see README).
+    val keyFile = System.getenv("SIGNING_KEY_FILE").orEmpty()
+    if (keyFile.isNotEmpty()) signingConfigs.create("permanent") {
+        storeFile = file(keyFile)
+        storeType = "PKCS12"
+        storePassword = System.getenv("SIGNING_KEY_PASSWORD")
+        keyAlias = "overhead"
+        keyPassword = System.getenv("SIGNING_KEY_PASSWORD")
+    }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            // Signed with the debug key so it can be sideloaded as is.
-            // Replace with your own key before publishing to Google Play.
-            signingConfig = signingConfigs.getByName("debug")
+            // Without the permanent key, the debug key still gives an APK that can be sideloaded.
+            signingConfig = signingConfigs.getByName(if (keyFile.isNotEmpty()) "permanent" else "debug")
         }
     }
     compileOptions {

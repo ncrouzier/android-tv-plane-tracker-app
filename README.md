@@ -25,8 +25,15 @@ Set "Direction you face when watching" to have Sky and Spotlight describe direct
 ## Install on a TV
 
 GitHub builds the APK on every push to `main`: open the latest run under Actions > Build APK and download
-`overhead-tv-apk` (a zip containing `app-release.apk`). Each of those builds is signed with a new temporary key, so to
-replace one already on the TV, run `adb uninstall tv.overhead` first. That clears the app's settings.
+`overhead-tv-apk` (a zip containing `app-release.apk`).
+
+To let new builds update an installed app, create a permanent signing key once, on your own computer:
+
+    ./scripts/create-signing-key.sh
+
+It needs `openssl`, and saves the key as GitHub secrets if `gh` is signed in; otherwise it says what to paste where.
+Keep a private backup of the key. Until the secrets exist, each build has a temporary key, and replacing an installed
+app means running `adb uninstall tv.overhead` first, which clears its settings.
 
 1. On the TV, open Settings > System > About and press OK on the build number seven times.
 2. In Developer options, turn on USB debugging (or Wireless debugging).
@@ -46,7 +53,7 @@ Needs JDK 17 or later and the Android SDK (platform 36).
 
 Set `OVERHEAD_LIVE=1` to also run a test against the real services.
 
-The release build is signed with the local debug key so it can be sideloaded. Use your own key to publish.
+A local release build uses the debug key unless `SIGNING_KEY_FILE` (the `.p12` file) and `SIGNING_KEY_PASSWORD` are set.
 
 ## Data
 
