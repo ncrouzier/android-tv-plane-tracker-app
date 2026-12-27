@@ -61,7 +61,7 @@ Press Menu, or OK while no aircraft is selected:
 - Up and down: select an aircraft, stepping through all those in range from the nearest. A frame marks it, and the lists
   on Radar and Board scroll to it
 - OK: follow the selected aircraft, keeping it in the middle of the map. Again: switch between that
-  and its whole flight, with all the other aircraft in that part of the world. Hold OK to clear the selection. With none selected, open the menu
+  and its whole flight. An option under Map and radar adds all the other aircraft in that part of the world. Hold OK to clear the selection. With none selected, open the menu
 - Menu: open the menu
 - Back: close the menu, go back from the whole flight to following, or stop following and clear the selection. With none selected, press it twice to leave the app
 

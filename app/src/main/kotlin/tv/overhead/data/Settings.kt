@@ -96,7 +96,7 @@ data class Prefs(
     val sweep: Boolean = true,
     val airports: Boolean = true,
     /** All the other aircraft on the map of a whole flight. */
-    val others: Boolean = true,
+    val others: Boolean = false,
     val trails: Boolean = true,
     val labels: LabelStyle = LabelStyle.FULL,
     val labelSize: Int = 0,
@@ -168,7 +168,7 @@ class Settings(private val store: SharedPreferences) {
             putString("boxSize", p.boxSize.name)
             putBoolean("sweep", p.sweep)
             putBoolean("airports", p.airports)
-            putBoolean("others", p.others)
+            putBoolean("aroundFlight", p.others)
             putBoolean("trails", p.trails)
             putString("labels", p.labels.name)
             putInt("labelSize", p.labelSize)
@@ -207,7 +207,8 @@ class Settings(private val store: SharedPreferences) {
             boxSize = named("boxSize", d.boxSize),
             sweep = store.getBoolean("sweep", d.sweep),
             airports = store.getBoolean("airports", d.airports),
-            others = store.getBoolean("others", d.others),
+            // Not "others", which 1.0.18 saved as on without being asked.
+            others = store.getBoolean("aroundFlight", d.others),
             trails = store.getBoolean("trails", d.trails),
             labels = named("labels", d.labels),
             labelSize = store.getInt("labelSize", d.labelSize).coerceIn(Prefs.LABEL_SCALES.indices),

@@ -508,7 +508,7 @@ class ScreenTest {
     @Test fun wholeFlightShowsEveryone() {
         val (s, _) = ocean(); val areas = ArrayList<Area?>(); val now = SystemClock.elapsedRealtime(); val r = java.util.Random(3)
         fun crowd(n: Int) = List(n) { Demo.aircraft(LatLon(20 + r.nextDouble() * 45, -90 + r.nextDouble() * 110), 0)[0].copy(hex = "c$it", altitudeFt = r.nextInt(40_000), track = r.nextDouble() * 360, positionAt = now) }
-        prefs = Prefs(demo = true, mode = Mode.MAP); sky = s.copy(crowd = crowd(300))
+        assertFalse(Prefs().others); prefs = Prefs(demo = true, mode = Mode.MAP, others = true); sky = s.copy(crowd = crowd(300))
         rule.setContent { Root(prefs, sky, search, { prefs = it(prefs) }, {}, {}, {}, onArea = { areas += it }) }
         settle(); press(down, ok); assertTrue(areas.all { it == null }); press(ok); settle(3500); shoot("whole-crowd")
         val a = areas.last()!!; assertTrue("$a", a.south < 40.6 && a.north > 51.5 && a.west < -73.7 && a.east > 0)
