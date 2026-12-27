@@ -21,8 +21,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import tv.overhead.FindState
 import tv.overhead.SearchState
+import tv.overhead.SightState
 import tv.overhead.SkyState
 import tv.overhead.Watch
+import tv.overhead.data.Area
 import tv.overhead.data.*
 import tv.overhead.model.Aircraft
 import tv.overhead.model.Geo
@@ -36,6 +38,7 @@ fun Root(
     find: FindState = FindState.Idle, onFind: (String) -> Unit = {}, onFound: (Aircraft) -> Unit = {},
     logbook: Logbook? = null, onLogbook: () -> Unit = {}, onScreensaver: () -> Boolean = { false }, idle: Boolean = false,
     picks: List<Pick> = emptyList(), onChoose: (Pick) -> Unit = {},
+    sight: SightState? = null, onSight: (String) -> Unit = {}, onArea: (Area?) -> Unit = {},
 ) {
     if (Ink.theme != prefs.theme) Ink.theme = prefs.theme
     var settingUp by remember { mutableStateOf(!prefs.ready) }
@@ -45,7 +48,7 @@ fun Root(
         BackHandler(enabled = prefs.ready) { settingUp = false }
         Setup(search, onDevice, onSearch, { onPick(it); settingUp = false }, { update { it.copy(demo = true) }; settingUp = false })
     } else {
-        Displays(prefs, sky, update, { settingUp = true }, updates, onUpdate, onWatch, find, onFind, onFound, logbook, onLogbook, onScreensaver, idle, picks, onChoose)
+        Displays(prefs, sky, update, { settingUp = true }, updates, onUpdate, onWatch, find, onFind, onFound, logbook, onLogbook, onScreensaver, idle, picks, onChoose, sight, onSight, onArea)
     }
 }
 
@@ -56,6 +59,7 @@ private fun Displays(
     prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> Unit, changePlace: () -> Unit, updates: UpdateState, onUpdate: () -> Unit,
     onWatch: (Watch?) -> Unit, find: FindState, onFind: (String) -> Unit, onFound: (Aircraft) -> Unit,
     logbook: Logbook?, onLogbook: () -> Unit, onScreensaver: () -> Boolean, idle: Boolean, picks: List<Pick>, onChoose: (Pick) -> Unit,
+    sight: SightState?, onSight: (String) -> Unit, onArea: (Area?) -> Unit,
 ) {
     // The aircraft chosen with up and down, and whether the map is following it.
     var chosen by remember { mutableStateOf<String?>(null) }
@@ -64,6 +68,9 @@ private fun Displays(
     var whole by remember { mutableStateOf(false) }
     var book by remember { mutableStateOf<BookPage?>(null) }
     var bookRow by remember { mutableIntStateOf(0) }
+    /** On the page of types: whether the choice is in the right-hand list, and whether it is opened. */
+    var bookRight by remember { mutableStateOf(false) }
+    var bookOpen by remember { mutableStateOf(false) }
     var finding by remember { mutableStateOf(false) }
     var cameFrom by remember { mutableStateOf<Mode?>(null) }
     var order by remember { mutableStateOf(emptyList<String>()) }
@@ -160,6 +167,7 @@ private fun Displays(
     // Once leaving, the next press goes to Android, which closes the app.
     if (!idle) BackHandler(enabled = book != null || menu || finding || chosen != null || !leaving) {
         when {
+            bookOpen -> bookOpen = false
             book != null -> book = null
             finding -> closeFind()
             menu -> if (page == Page.MAIN) menu = false else go(Page.MAIN)
@@ -211,10 +219,25 @@ private fun Displays(
         }
         if (e.type != KeyEventType.KeyDown) return true
         if ((ok || open) && e.nativeKeyEvent.repeatCount > 0) return true
+        if (book == BookPage.TYPES && !open) {
+            val list = (if (bookRight) logbook?.rarest else logbook?.commonest).orEmpty()
+            when {
+                ok -> if (bookOpen) bookOpen = false else list.getOrNull(bookRow)?.let { bookOpen = true; onSight(it.type) } ?: run { book = null }
+                dy != 0 -> {
+                    val to = (bookRow + dy).coerceIn(0, maxOf(0, list.lastIndex))
+                    if (to != bookRow && bookOpen) onSight(list[to].type)
+                    bookRow = to
+                }
+                bookOpen -> {}
+                bookRight != dx > 0 -> { bookRight = dx > 0; bookRow = 0 }
+                else -> { book = if (dx > 0) BookPage.LATEST else BookPage.SUMMARY; bookRow = 0 }
+            }
+            return true
+        }
         book?.let {
             // OK closes it too, for remotes without Back.
-            if (ok || open) { book = null; return true }
-            if (dx != 0) { book = BookPage.entries[Math.floorMod(it.ordinal + dx, BookPage.entries.size)]; bookRow = 0 }
+            if (ok || open) { book = null; bookOpen = false; return true }
+            if (dx != 0) { book = BookPage.entries[Math.floorMod(it.ordinal + dx, BookPage.entries.size)]; bookRow = 0; bookRight = dx < 0 }
             if (it == BookPage.LATEST) bookRow = (bookRow + dy * (LATEST_ROWS - 1)).coerceIn(0, maxOf(0, (logbook?.latest?.size ?: 0) - LATEST_ROWS))
             return true
         }
@@ -249,7 +272,7 @@ private fun Displays(
             AnimatedContent(prefs.mode, transitionSpec = { fadeIn(tween(350)) togetherWith fadeOut(tween(200)) }, label = "display") { mode ->
                 when (mode) {
                     Mode.RADAR -> RadarScreen(scene)
-                    Mode.MAP -> MapScreen(scene)
+                    Mode.MAP -> MapScreen(scene, onArea)
                     Mode.SKY -> SkyScreen(scene)
                     Mode.SPOTLIGHT -> SpotlightScreen(scene)
                     Mode.BOARD -> BoardScreen(scene)
@@ -267,7 +290,8 @@ private fun Displays(
         AnimatedVisibility(menu, Modifier.align(Alignment.CenterEnd), enter = slideInHorizontally(tween(220)) { it }, exit = slideOutHorizontally(tween(180)) { it }) {
             Menu(page, items, selected.coerceAtMost(items.lastIndex))
         }
-        book?.let { LogbookScreen(it, logbook, bookRow, prefs, Modifier.offset { shift }) }
+        book?.let { LogbookScreen(it, logbook, bookRow, bookRight, prefs, Modifier.offset { shift })
+            if (bookOpen) SightScreen(sight, prefs, Modifier.offset { shift })  }
         if (finding) FindFlight(find, picks, onFind, ::closeFind, onChoose)
         LaunchedEffect(finding, find) {
             val a = (find as? FindState.Open)?.aircraft

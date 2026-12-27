@@ -246,4 +246,33 @@ class FlightTest {
         assertEquals(listOf("BAW5", "BAW9", "BAW8", "BAW7", "BAW6", "BAW4", "BAW3", "BAW2"), again.map { it.label }); assertEquals(Pick("5b", "BAW5", "BAW5", "to 5"), again[0]); assertNull(again[1].callsign)
         store.edit().putString("picks", "nonsense").commit(); assertTrue(Picks(store).list.value.isEmpty())
     }
+
+    @Test fun cellsCoverAnArea() {
+        val r = java.util.Random(1)
+        for (a in listOf(Area(35.0, -90.0, 65.0, 20.0, LatLon(51.5, 0.0)), Area(-45.0, 150.0, 40.0, 250.0, LatLon(0.0, 180.0)), Area(51.0, -1.0, 52.0, 1.0, LatLon(51.5, 0.0)))) {
+            val cells = Cell.covering(a, 1000)
+            repeat(500) {
+                val lon = a.west + r.nextDouble() * (a.east - a.west); val p = LatLon(a.south + r.nextDouble() * (a.north - a.south), if (lon > 180) lon - 360 else lon)
+                assertTrue("$p in $a", cells.any { Geo.distance(it.centre, p) <= 250 * 1852.0 })
+            }
+            println("cells ${cells.size}")
+        }
+    }
+
+    @Test fun theCrowdIsGatheredNearestFirst() {
+        val area = Area(35.0, -90.0, 65.0, 20.0, LatLon(51.5, 0.0)); val c = Crowd(); val cells = Cell.covering(area)
+        for ((i, x) in cells.withIndex()) { assertEquals(x, c.next(area, 0)); c.put(x, if (i == 3) listOf(plane(0)) else if (i == 4) listOf(plane(1)) else emptyList(), 0) }
+        assertNull(c.next(area, 1_000)); assertEquals(1, c.all().size); assertEquals(cells[3], c.next(area, 61_000))
+        c.put(cells[3], null, 61_000); assertEquals(1, c.all().size) // a failure keeps what was there
+        assertEquals(cells[4], c.next(area, 61_000)); c.put(cells[4], emptyList(), 61_000); assertNull(c.next(area, 62_000))
+        assertEquals(cells[0], c.next(area, 601_000))
+    }
+
+    @Test fun theCrowdNeverUsesTheBackupsAllowance() {
+        val urls = ArrayList<String>()
+        val feeds = Feeds(0) { u -> urls += u; if ("adsb.fi" in u) throw java.io.IOException(); """{"ac":[]}""" }
+        repeat(2) { runCatching { feeds.wide(LatLon(51.0, 0.0)) { 0 } } }; feeds.find(Feeds.By.HEX, "1") { 0 }; urls.clear()
+        assertTrue(runCatching { feeds.wide(LatLon(51.0, 0.0)) { 0 } }.isFailure); assertTrue(urls.isEmpty())
+        assertTrue(Feeds(0) { "{\"ac\":[\n]}" }.wide(LatLon(51.0, 0.0)) { 0 }.isEmpty())
+    }
 }

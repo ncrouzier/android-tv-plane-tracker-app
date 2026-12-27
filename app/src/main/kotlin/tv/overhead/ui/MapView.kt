@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import tv.overhead.data.Area
 import tv.overhead.data.Http
 import tv.overhead.data.MapBox
 import tv.overhead.data.MapStyle
@@ -39,6 +40,7 @@ object Mercator {
         val s = sin(Math.toRadians(lat.coerceIn(-85.0, 85.0)))
         return 0.5 - ln((1 + s) / (1 - s)) / (4 * PI)
     }
+    fun lat(y: Double) = Math.toDegrees(atan(sinh(PI * (1 - 2 * y))))
     fun worldMetres(lat: Double) = 2 * PI * 6_378_137.0 * cos(Math.toRadians(lat))
 }
 
@@ -107,7 +109,7 @@ private fun wholeFlight(path: List<Spot>, now: LatLon, route: Route?, screen: In
 }
 
 @Composable
-fun MapScreen(scene: Scene, fetch: (TileKey) -> ByteArray = { Http.get("https://tile.openstreetmap.org/${it.z}/${it.x}/${it.y}.png") }) {
+fun MapScreen(scene: Scene, onArea: (Area?) -> Unit = {}, fetch: (TileKey) -> ByteArray = { Http.get("https://tile.openstreetmap.org/${it.z}/${it.x}/${it.y}.png") }) {
     val scope = rememberCoroutineScope()
     val tiles = remember { Tiles(scope, fetch) }
     val now = rememberNow(66)
@@ -145,6 +147,16 @@ fun MapScreen(scene: Scene, fetch: (TileKey) -> ByteArray = { Http.get("https://
         }
     }
 
+    // Asks for everything there is to see, for as long as the whole flight is shown.
+    val area = if (whole == null || focus == null || !prefs.others) null else {
+        fun lon(px: Double) = px / whole.world * 360 - 180
+        val halfX = min(screen.width / 2.0, whole.world / 2); val halfY = screen.height / 2.0
+        Area(Mercator.lat((whole.y + halfY) / whole.world), lon(whole.x - halfX), Mercator.lat((whole.y - halfY) / whole.world), lon(whole.x + halfX), focus.position)
+    }
+    val tell by rememberUpdatedState(onArea)
+    LaunchedEffect(area) { tell(area) }
+    DisposableEffect(Unit) { onDispose { tell(null) } }
+
     Box(Modifier.fillMaxSize().onSizeChanged { screen = it }) {
         // The map only redraws when a tile arrives or the middle moves by a pixel, not on every frame.
         val filter = remember(prefs.mapStyle, Ink.tint) { mapFilter(prefs.mapStyle, Ink.tint) }
@@ -165,6 +177,26 @@ fun MapScreen(scene: Scene, fetch: (TileKey) -> ByteArray = { Http.get("https://
                 }
             }
         }
+        // There can be thousands, so they are drawn small, without labels, and only every few seconds.
+        if (whole != null) {
+            val tick = second / 3_000
+            val crowd = remember(scene.sky.crowd, tick, prefs, scene.selected) { scene.crowd(second) }
+            Canvas(Modifier.fillMaxSize()) {
+                val view = Rect(Offset.Zero, size).inflate(8.dp.toPx())
+                val spots = crowd.mapNotNull { (a, p) ->
+                    var dx = Mercator.x(p.lon) - whole.x / whole.world
+                    dx -= Math.round(dx)
+                    val o = center + Offset((dx * whole.world).toFloat(), (Mercator.y(p.lat) * whole.world - whole.y).toFloat())
+                    if (view.contains(o)) a to o else null
+                }
+                if (spots.size <= 400) for ((a, o) in spots) {
+                    aircraft(a.shape, o, (a.track ?: 0.0).toFloat(), 15.dp.toPx(), Ink.black.copy(alpha = 0.7f))
+                    aircraft(a.shape, o, (a.track ?: 0.0).toFloat(), 12.dp.toPx(), Ink.altitude(a.altitudeFt).copy(alpha = 0.8f))
+                } else for ((height, group) in spots.groupBy { (a, _) -> a.altitudeFt?.let { it / 3000 } }) {
+                    drawPoints(group.map { it.second }, PointMode.Points, Ink.altitude(height?.let { it * 3000 + 1500 }).copy(alpha = 0.8f), 3.5.dp.toPx(), StrokeCap.Round)
+                }
+            }
+        }
         Canvas(Modifier.fillMaxSize()) {
             val (mx, my) = middle
             fun at(p: LatLon): Offset {
@@ -180,7 +212,7 @@ fun MapScreen(scene: Scene, fetch: (TileKey) -> ByteArray = { Http.get("https://
             drawCircle(Ink.black, 6.dp.toPx(), tv)
             drawCircle(Ink.text, 4.dp.toPx(), tv)
 
-            val shown = scene.all(now.value)
+            val shown = scene.all(now.value).let { all -> if (whole == null) all else all.filter { it.aircraft.hex == scene.selected } }
             labels.begin(shown)
             // Where the selected aircraft has been, coloured by height. Broken lines are stretches that nobody heard.
             if (path.isNotEmpty() && focus != null) {
@@ -209,7 +241,7 @@ fun MapScreen(scene: Scene, fetch: (TileKey) -> ByteArray = { Http.get("https://
                 val s = shown.firstOrNull { it.aircraft.hex == scene.selected } ?: focus
                 val silent = s.track.silentFor(now.value) > Track.SILENT_MS
                 for (q in Geo.arc(path.last().fix.position, s.position)) leg(at(q), Ink.altitude(s.aircraft.altitudeFt), silent)
-                for ((p, _, broken) in stretches) if (!broken) drawPath(p, Ink.black.copy(alpha = 0.55f), style = Stroke(6.dp.toPx(), cap = StrokeCap.Round))
+                for ((p, _, broken) in stretches) drawPath(p, Ink.black.copy(alpha = 0.55f), style = Stroke(6.dp.toPx(), cap = StrokeCap.Round))
                 for ((p, color, broken) in stretches) {
                     drawPath(p, color.copy(alpha = if (broken) 0.7f else 1f), style = Stroke(3.dp.toPx(), cap = if (broken) StrokeCap.Butt else StrokeCap.Round, pathEffect = if (broken) dash else null))
                 }

@@ -37,7 +37,8 @@ class MainActivity : ComponentActivity() {
             val find by model.find.collectAsStateWithLifecycle()
             val logbook by model.logbook.collectAsStateWithLifecycle()
             val picks by model.picks.collectAsStateWithLifecycle()
-            Root(prefs, sky, search, model::update, ::deviceLocation, model::findPlace, model::setHome, updates, model::updateApp, model::watch, find, model::findFlight, model::adopt, logbook, model::openLogbook, ::chooseScreensaver, picks = picks, onChoose = model::pick)
+            val sight by model.sight.collectAsStateWithLifecycle()
+            Root(prefs, sky, search, model::update, ::deviceLocation, model::findPlace, model::setHome, updates, model::updateApp, model::watch, find, model::findFlight, model::adopt, logbook, model::openLogbook, ::chooseScreensaver, picks = picks, onChoose = model::pick, sight = sight, onSight = model::openSight, onArea = model::lookOver)
         }
     }
 

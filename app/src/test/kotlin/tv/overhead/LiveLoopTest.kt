@@ -63,6 +63,12 @@ class LiveLoopTest {
             withTimeoutOrNull(12_000) { while (model.find.value is FindState.Locating) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); kotlinx.coroutines.delay(100) } }
             println("LIVE pick ${p.label}: ${(model.find.value as? FindState.Open)?.aircraft?.label ?: model.find.value}"); assertTrue(model.find.value is FindState.Open)
         }
+        // The map of a whole flight fills up with everyone else.
+        model.lookOver(tv.overhead.data.Area(38.0, -10.0, 60.0, 25.0, tv.overhead.model.LatLon(51.0, 0.0)))
+        withTimeoutOrNull(9_000) { while (true) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); kotlinx.coroutines.delay(100) } }
+        println("LIVE crowd: ${model.sky.value.crowd.size}"); assertTrue(model.sky.value.crowd.size > 20)
+        model.lookOver(null); withTimeoutOrNull(500) { while (true) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); kotlinx.coroutines.delay(50) } }
+        assertTrue(model.sky.value.crowd.isEmpty())
         model.adopt((found as FindState.Found).aircraft[0])
         assertEquals(known.hex, model.picks.value.first().hex); assertTrue(model.find.value is FindState.Found)
         assertTrue(known.hex in model.sky.value.tracks)

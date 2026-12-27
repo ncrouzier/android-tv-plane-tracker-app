@@ -52,6 +52,16 @@ class Scene(
     fun near(now: Long) = all(now).filter { it.distance <= prefs.rangeMetres }
     fun all(now: Long) = sightings(if (prefs.filtered) sky.tracks.values.filter { wanted(it.aircraft) } else sky.tracks.values, home.position, home.elevation, now)
 
+    /** Everything known of but the selected one, at its likely position by now, for the map of a whole flight. */
+    fun crowd(now: Long): List<Pair<Aircraft, LatLon>> {
+        if (!prefs.others) return emptyList()
+        val near = sky.tracks.values.filter { it.aircraft.hex != selected && wanted(it.aircraft) }.map { it.aircraft to it.positionAt(now) }
+        return near + sky.crowd.filter { it.hex !in sky.tracks && it.hex != selected && wanted(it) }.map { a ->
+            val seconds = (now - a.positionAt).coerceIn(0, 600_000) / 1000.0
+            a to if (a.speedKt == null || a.track == null) a.position else Geo.move(a.position, a.track, a.speedKt * 0.514444 * seconds)
+        }
+    }
+
     /** The same aircraft as [near], in the order that up and down step through. */
     fun listed(now: Long): List<Sighting> {
         val place = order.withIndex().associate { it.value to it.index }

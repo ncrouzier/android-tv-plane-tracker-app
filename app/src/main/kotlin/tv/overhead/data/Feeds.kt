@@ -38,6 +38,13 @@ class Feeds(private val spacingMs: Long = 1_100, private val fetch: (String) -> 
         return ask({ it.url(lat, lon, nm) }) { feed, json -> Result(feed.name, parse(json, clock()), grounded(json)) }
     }
 
+    /** Everything within the largest circle there is. Only ever asks the main feed, as the other one's daily allowance is for other things. */
+    @Synchronized
+    fun wide(centre: LatLon, clock: () -> Long): List<Aircraft> {
+        if (current != 0) throw java.io.IOException("The main feed is not answering")
+        return parse(paced(feeds[0].url(String.format(Locale.US, "%.2f", centre.lat), String.format(Locale.US, "%.2f", centre.lon), 250)), clock())
+    }
+
     enum class By(val path: String) { HEX("hex"), CALLSIGN("callsign"), REGISTRATION("registration") }
 
     /** Aircraft anywhere in the world by an exact name. Both feeds use the same paths. */

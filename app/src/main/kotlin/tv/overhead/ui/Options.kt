@@ -56,6 +56,7 @@ fun pageItems(page: Page, p: Prefs, update: Update): List<MenuItem> = when (page
         else MenuItem("Size of the info box", p.boxSize.title, { d -> update { it.copy(mode = Mode.MAP, boxSize = BoxSize.entries[(it.boxSize.ordinal + d).coerceIn(BoxSize.entries.indices)]) } }),
         toggle("Radar sweep", p.sweep, update) { it.copy(sweep = !it.sweep) },
         toggle("Airports on the radar", p.airports, update) { it.copy(airports = !it.airports) },
+        toggle("Other aircraft around a whole flight", p.others, update) { it.copy(others = !it.others) },
         MenuItem(
             "Direction you face when watching", p.facing?.let { Geo.compassName(it.toDouble()).replaceFirstChar(Char::uppercase) } ?: "Not set",
             { d -> update { it.copy(facing = cycle(listOf<Int?>(null) + (0 until 360 step 45), it.facing, d)) } },

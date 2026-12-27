@@ -119,4 +119,33 @@ class SeenTest {
         val a = Feeds.parse("""{"ac":[{"hex":"407959","r":"G-UZLK","lat":51.5,"lon":-0.1,"alt_baro":9000,"seen_pos":1}]}""", 0).single()
         assertThrows(HttpException::class.java) { Photos.find(a) { throw HttpException(403) } }
     }
+
+    private fun pass(km: Double) = SeenLog.Pass(km * 1000, 90.0, 10_000, 300.0, 180.0, tv.overhead.model.LatLon(51.0, 0.0))
+    private fun fly(hex: String, call: String, km: Double, minutes: Long, inRange: Boolean = true, l: SeenLog = log) { now += minutes * 60_000; l.record(listOf(SeenLog.Heard(hex, call, inRange, "G-$hex", "A388", pass(km))), emptyList(), now) }
+
+    @Test fun remembersTheClosestPassOfTheLastFlight() {
+        assertNull(log.lastSight("A388", now))
+        fly("000001", "UAE1", 30.0, 0); val began = now
+        for (km in listOf(12.0, 4.0, 9.0)) fly("000001", "UAE1", km, 1)
+        fly("000001", "UAE1", 1.0, 1, inRange = false)
+        log.lastSight("A388", now)!!.let { assertEquals(4_000.0, it.pass!!.distance, 0.1); assertEquals(began, it.at); assertEquals("UAE1", it.callsign); assertEquals(1, it.count) }
+        // After a restart the same flight can still come closer.
+        val again = SeenLog(RuntimeEnvironment.getApplication()); fly("000001", "UAE1", 3.0, 1, l = again); fly("000001", "UAE1", 8.0, 1, l = again)
+        assertEquals(3_000.0, again.lastSight("A388", now)!!.pass!!.distance, 0.1)
+        fly("000002", "BAW5", 20.0, 60, l = again)
+        again.lastSight("A388", now)!!.let { assertEquals("000002", it.hex); assertEquals("G-000002", it.registration); assertEquals(2, it.count); assertEquals(2, it.planes); assertEquals(20_000.0, it.pass!!.distance, 0.1) }
+        val b = again.logbook(now); assertEquals(listOf("BAW" to "British Airways", "UAE" to "Emirates"), b.airlines.map { it.code to it.name })
+    }
+
+    @Test fun takesOverALogbookFromTheLastVersion() {
+        val app = RuntimeEnvironment.getApplication()
+        app.openOrCreateDatabase("two.db", 0, null).use {
+            it.execSQL("CREATE TABLE seen (hex TEXT PRIMARY KEY, count INTEGER, lastAt INTEGER, callsign TEXT, landed INTEGER, counted INTEGER, registration TEXT, type TEXT) WITHOUT ROWID")
+            it.execSQL("CREATE TABLE flights (id INTEGER PRIMARY KEY, at INTEGER, hex TEXT, callsign TEXT)"); it.execSQL("CREATE INDEX flightsAt ON flights (at)")
+            it.execSQL("INSERT INTO seen VALUES ('407959', 3, ${now - 60_000}, 'BAW1', 0, 1, 'G-XLEA', 'A388')"); it.execSQL("INSERT INTO flights VALUES (1, ${now - 90_000}, '407959', 'BAW1')"); it.version = 2
+        }
+        val old = SeenLog(app, "two.db"); old.lastSight("A388", now)!!.let { assertEquals("BAW1", it.callsign); assertNull(it.pass); assertEquals(3, it.seen) }
+        old.record(listOf(SeenLog.Heard("407959", "BAW1", true, "G-XLEA", "A388", pass(5.0))), emptyList(), now)
+        assertEquals(5_000.0, old.lastSight("A388", now)!!.pass!!.distance, 0.1); assertEquals(1, old.logbook(now).latest.size)
+    }
 }

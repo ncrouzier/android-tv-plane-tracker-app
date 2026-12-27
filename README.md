@@ -45,8 +45,9 @@ Press Menu, or OK while no aircraft is selected:
   Small typing mistakes are forgiven. Airline searches cover flights in the published lists of routes. Anything else, such
   as an aircraft type, is looked for among the traffic on screen. The flights you chose last stay on this screen, and the
   last results do for 30 minutes
-- **Logbook:** what has flown over: totals, the most frequent visitors, the most common and the rarest types, the busiest hours, and the latest
-  flights. Left and right change page
+- **Logbook:** what has flown over: totals, the most frequent visitors and airlines, the busiest hours, the 20 most common and
+  20 rarest types, and the latest flights. Left and right change page. OK on a type shows the last one seen: its flight,
+  route, and how close it came
 - **Colors:** six themes, and dimming after sunset
 - **Map and radar:** map zoom and style, where the info box goes and its size, radar sweep, airports, and the direction you face
 - **Aircraft:** which to show, a minimum altitude, labels, sizes and trails
@@ -60,7 +61,7 @@ Press Menu, or OK while no aircraft is selected:
 - Up and down: select an aircraft, stepping through all those in range from the nearest. A frame marks it, and the lists
   on Radar and Board scroll to it
 - OK: follow the selected aircraft, keeping it in the middle of the map. Again: switch between that
-  and its whole flight. Hold OK to clear the selection. With none selected, open the menu
+  and its whole flight, with all the other aircraft in that part of the world. Hold OK to clear the selection. With none selected, open the menu
 - Menu: open the menu
 - Back: close the menu, go back from the whole flight to following, or stop following and clear the selection. With none selected, press it twice to leave the app
 

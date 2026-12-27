@@ -29,6 +29,8 @@ data class SkyState(
     val history: History? = null,
     /** The selected aircraft, if it was last heard on the ground. */
     val landed: String? = null,
+    /** Everything else on the map of a whole flight, however far away. Only for drawing: these are not listed or counted. */
+    val crowd: List<Aircraft> = emptyList(),
 ) {
     /** Keeps the record of [hex], and of nothing else, up to date. */
     fun recording(hex: String?, now: Long, wall: Long): SkyState {
@@ -76,6 +78,9 @@ sealed interface FindState {
         const val KEEP_MS = 30 * 60_000L
     }
 }
+
+/** One entry of the logbook in detail. [looking] while its route is being looked up. */
+class SightState(val sight: Logbook.Sight, val route: Route?, val looking: Boolean)
 
 /** The aircraft picked with the remote, and whether the map stays centred on it. */
 data class Watch(val hex: String, val follow: Boolean)
@@ -126,10 +131,33 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
     private var updatesCheckedAt: Long? = null
     private val _logbook = MutableStateFlow<Logbook?>(null)
     val logbook: StateFlow<Logbook?> = _logbook
+    private val _sight = MutableStateFlow<SightState?>(null)
+    val sight: StateFlow<SightState?> = _sight
+    private var sightJob: Job? = null
+
+    private val area = MutableStateFlow<Area?>(null)
+
+    /** The map shows a whole flight in this area, or no longer does. */
+    fun lookOver(a: Area?) { area.value = a }
+
+    private suspend fun gatherCrowd() {
+        val crowd = Crowd()
+        delay(1_200) // in case it is only passed by
+        while (true) {
+            val cell = area.value?.let { crowd.next(it, SystemClock.elapsedRealtime()) }
+            if (cell == null) { delay(2_000); continue }
+            val heard = withContext(Dispatchers.IO) { runCatching { feeds.wide(cell.centre, SystemClock::elapsedRealtime) }.getOrNull() }
+            crowd.put(cell, heard, SystemClock.elapsedRealtime())
+            val all = crowd.all()
+            _sky.update { it.copy(crowd = all) }
+            delay(if (heard == null) 10_000 else 1_500)
+        }
+    }
 
     /** Keeps the sky up to date until cancelled. Runs only while the app or the screensaver is on screen. */
     suspend fun run(updates: Boolean = true) = coroutineScope {
         launch { lookUpRoutes() }
+        launch { area.map { it != null }.combine(settings.prefs.map { it.demo }) { on, demo -> on && !demo }.distinctUntilChanged().collectLatest { if (it) gatherCrowd() else _sky.update { s -> if (s.crowd.isEmpty()) s else s.copy(crowd = emptyList()) } } }
         launch { watch.map { it?.hex }.distinctUntilChanged().collectLatest { if (it != null) loadPast(it) } }
         if (updates && Updates.supported) launch { watchForUpdates() }
         settings.prefs
@@ -169,7 +197,8 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
                 val alone = if (kept == null || (r.aircraft + around).any { it.hex == kept }) null else findKept(kept)
                 val also = around + alone?.aircraft.orEmpty()
                 val now = SystemClock.elapsedRealtime()
-                val heard = r.aircraft.map { SeenLog.Heard(it.hex, it.callsign, Geo.distance(home.position, it.position) <= range, it.registration, it.type) }
+                val heard = r.aircraft.map { SeenLog.Heard(it.hex, it.callsign, Geo.distance(home.position, it.position) <= range, it.registration, it.type,
+                    SeenLog.Pass(Geo.distance(home.position, it.position), Geo.bearing(home.position, it.position), it.altitudeFt, it.speedKt, it.track, it.position)) }
                 val seen = withContext(Dispatchers.IO) { runCatching { seenLog.record(heard, r.grounded, System.currentTimeMillis()) }.getOrDefault(emptyMap()) }
                 _sky.update { it.copy(tracks = Track.merge(it.tracks, (r.aircraft + also).sortedBy(Aircraft::positionAt).associateBy(Aircraft::hex).values.toList(), now, watch.value?.hex), seen = it.seen.filterKeys(it.tracks::containsKey) + seen, source = r.source, updatedAt = now, failing = false,
                     landed = if (kept != null && (kept in r.grounded || alone?.grounded?.contains(kept) == true)) kept else null)
@@ -411,7 +440,28 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Reads the logbook afresh, each time it is opened. */
     fun openLogbook() {
-        viewModelScope.launch { runCatching { withContext(Dispatchers.IO) { seenLog.logbook() } }.onSuccess { _logbook.value = it } }
+        viewModelScope.launch { runCatching { withContext(Dispatchers.IO) { seenLog.logbook() } }.onSuccess { _logbook.value = it }
+            // Smaller airlines are not among the names in the app.
+            if (_logbook.value?.airlines?.any { it.name == null } == true) runCatching {
+                val names = withContext(Dispatchers.IO) { Standing.airlines(Http::text).associate { it.code to it.name } }
+                _logbook.update { b -> b?.copy(airlines = b.airlines.map { it.copy(name = it.name ?: names[it.code]) }) }
+            }
+        }
+    }
+
+    /** Looks up the last flight by an aircraft of this type, and then where it was going. */
+    fun openSight(type: String) {
+        sightJob?.cancel()
+        _sight.value = null
+        sightJob = viewModelScope.launch {
+            val s = withContext(Dispatchers.IO) { runCatching { seenLog.lastSight(type) }.getOrNull() } ?: return@launch
+            val asked = Types.isAirlineCallsign(s.callsign)
+            _sight.value = SightState(s, null, asked)
+            if (asked) {
+                val r = withContext(Dispatchers.IO) { runCatching { Routes.find(s.callsign!!, s.pass?.position, s.pass?.track) }.getOrNull() }
+                _sight.value = SightState(s, r?.takeIf { s.pass == null || it.plausibleFor(s.pass.position) }, false)
+            }
+        }
     }
 
     fun update(change: (Prefs) -> Prefs) = settings.update(change)

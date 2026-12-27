@@ -111,7 +111,7 @@ class ScreenTest {
     @Test fun mapTiles() {
         val asked = java.util.concurrent.ConcurrentHashMap.newKeySet<TileKey>()
         prefs = Prefs(demo = true); sky = demoSky()
-        rule.setContent { MapScreen(Scene(sky, prefs)) { asked += it; fakeTile(it) } }
+        rule.setContent { MapScreen(Scene(sky, prefs), {}) { asked += it; fakeTile(it) } }
         // Tiles arrive on real background threads, so wait until the far corner has been painted.
         var corner = 0
         for (i in 1..200) {
@@ -174,7 +174,7 @@ class ScreenTest {
         shoot("menu")
         openPage(Page.MAP); press(KeyEvent.KEYCODE_DPAD_RIGHT); assertEquals(1.5, prefs.mapZoom, 0.0); assertEquals(Mode.MAP, prefs.mode)
         rule.onNodeWithText("Top of the radar").assertDoesNotExist()
-        repeat(6) { press(KeyEvent.KEYCODE_DPAD_DOWN) }; press(KeyEvent.KEYCODE_DPAD_RIGHT); assertEquals(0, prefs.facing)
+        repeat(7) { press(KeyEvent.KEYCODE_DPAD_DOWN) }; press(KeyEvent.KEYCODE_DPAD_RIGHT); assertEquals(0, prefs.facing)
         rule.onNodeWithText("Top of the radar").assertIsDisplayed(); shoot("menu-map")
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }; settle()
         rule.onNodeWithText("Menu").assertExists() // back goes up a page first
@@ -336,27 +336,34 @@ class ScreenTest {
 
     private fun someLog(): Logbook {
         val log = SeenLog(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext, null)
-        val types = listOf("A320", "B738", "A20N", "A320", "A388", "C172", "B77W", "A321", "B744", "E190", "EC35", "A359")
+        val types = "A320 B738 A20N A320 A388 C172 B77W A321 B744 E190 EC35 A359 A332 A333 A319 B789 B788 B763 E195 AT76 DH8D B752 PC12 BE20 A343 A139 GLF6 SR22 B748 C130".split(' ')
         val zone = java.util.TimeZone.getDefault(); val end = 1_800_000_000_000L; val r = java.util.Random(4)
         for (h in 24 * 12 downTo 0) {
             val at = end - h * 3_600_000L; val local = ((at + zone.getOffset(at)) / 3_600_000 % 24).toInt()
             repeat(if (local < 6) r.nextInt(2) else 2 + r.nextInt(if (local in 7..9 || local in 17..19) 7 else 4)) {
                 val n = (r.nextDouble() * r.nextDouble() * 90).toInt()
-                log.record(listOf(SeenLog.Heard("4%05x".format(n), "BAW${100 + r.nextInt(800)}", true, "G-%c%c%c%c".format('A' + n % 26, 'E' + n % 7, 'K' + n % 11, 'A' + n / 26), types[if (n % 7 == 0) n % 12 else n % 4])), emptyList(), at + it)
+                log.record(listOf(SeenLog.Heard("4%05x".format(n), "BAW${100 + r.nextInt(800)}", true, "G-%c%c%c%c".format('A' + n % 26, 'E' + n % 7, 'K' + n % 11, 'A' + n / 26), types[if (n % 3 == 0) n / 3 else n % 4], SeenLog.Pass(4_000.0 + n * 50, n * 4.0, 9_000 + n * 100, 300.0, 250.0, LatLon(51.5, -0.2)))), emptyList(), at + it)
             }
         }
+        logged = log
         return log.logbook(end)
     }
+    private lateinit var logged: SeenLog
 
     @Test fun logbook() {
-        prefs = Prefs(demo = true); sky = demoSky(); var book by mutableStateOf<Logbook?>(null); var opened = 0
-        rule.setContent { Root(prefs, sky, search, { prefs = it(prefs) }, {}, {}, {}, logbook = book, onLogbook = { opened++ }) }
+        prefs = Prefs(demo = true); sky = demoSky(); var book by mutableStateOf<Logbook?>(null); var opened = 0; var sight by mutableStateOf<SightState?>(null); val looked = ArrayList<String>()
+        rule.setContent { Root(prefs, sky, search, { prefs = it(prefs) }, {}, {}, {}, logbook = book, onLogbook = { opened++ }, sight = sight, onSight = { looked += it; sight = SightState(logged.lastSight(it)!!, Demo.routes.values.first(), false) }) }
         settle(); press(KeyEvent.KEYCODE_MENU); shoot("menu")
         val steps = mainMenu(prefs, {}, go = {}).indexOfFirst { it.name == "Logbook" }
         repeat(steps) { press(KeyEvent.KEYCODE_DPAD_DOWN) }; press(KeyEvent.KEYCODE_DPAD_CENTER); assertEquals(1, opened)
         book = SeenLog(rule.activity, null).logbook(); settle(); rule.onNodeWithText("Demo traffic is not written down", substring = true).assertIsDisplayed()
-        book = someLog(); settle(); rule.onNodeWithText("Most frequent visitors").assertIsDisplayed(); shoot("logbook"); rule.onNodeWithText("Most common types").assertIsDisplayed()
+        book = someLog(); settle(); rule.onNodeWithText("Most frequent visitors").assertIsDisplayed(); shoot("logbook"); rule.onNodeWithText("Most frequent airlines").assertIsDisplayed(); rule.onNodeWithText("British Airways").assertIsDisplayed(); rule.onNodeWithText("Most common", substring = true).assertDoesNotExist()
         press(KeyEvent.KEYCODE_DPAD_RIGHT); rule.onNodeWithText("Rarest").assertIsDisplayed(); shoot("logbook-types")
+        val b = book!!; assertEquals(20, b.commonest.size); assertEquals(20, b.rarest.size)
+        repeat(25) { press(down) }; rule.onNodeWithText("choose, 20 of 20", substring = true).assertIsDisplayed(); shoot("logbook-types-end")
+        press(ok); assertEquals(listOf(b.commonest[19].type), looked); rule.onNodeWithText("Closest to you").assertIsDisplayed(); settle(3000); shoot("logbook-sight")
+        press(up); assertEquals(b.commonest[18].type, looked.last()); back(); rule.onNodeWithText("Closest to you").assertDoesNotExist(); rule.onNodeWithText("choose, 19 of 20", substring = true).assertIsDisplayed()
+        press(KeyEvent.KEYCODE_DPAD_RIGHT); rule.onNodeWithText("choose, 1 of 20", substring = true).assertIsDisplayed(); press(ok); assertEquals(b.rarest[0].type, looked.last()); press(ok)
         press(KeyEvent.KEYCODE_DPAD_RIGHT); rule.onNodeWithText("Latest flights").assertIsDisplayed(); shoot("logbook-latest")
         press(KeyEvent.KEYCODE_DPAD_DOWN); rule.onNodeWithText("scroll, 13 to 25 of 200", substring = true).assertIsDisplayed()
         repeat(30) { press(KeyEvent.KEYCODE_DPAD_DOWN) }; rule.onNodeWithText("188 to 200 of 200", substring = true).assertIsDisplayed()
@@ -496,5 +503,17 @@ class ScreenTest {
         press(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)
         assertTrue(prefs.demo);
         rule.onNodeWithText("Nearest").assertExists()
+    }
+
+    @Test fun wholeFlightShowsEveryone() {
+        val (s, _) = ocean(); val areas = ArrayList<Area?>(); val now = SystemClock.elapsedRealtime(); val r = java.util.Random(3)
+        fun crowd(n: Int) = List(n) { Demo.aircraft(LatLon(20 + r.nextDouble() * 45, -90 + r.nextDouble() * 110), 0)[0].copy(hex = "c$it", altitudeFt = r.nextInt(40_000), track = r.nextDouble() * 360, positionAt = now) }
+        prefs = Prefs(demo = true, mode = Mode.MAP); sky = s.copy(crowd = crowd(300))
+        rule.setContent { Root(prefs, sky, search, { prefs = it(prefs) }, {}, {}, {}, onArea = { areas += it }) }
+        settle(); press(down, ok); assertTrue(areas.all { it == null }); press(ok); settle(3500); shoot("whole-crowd")
+        val a = areas.last()!!; assertTrue("$a", a.south < 40.6 && a.north > 51.5 && a.west < -73.7 && a.east > 0)
+        sky = s.copy(crowd = crowd(4000)); settle(3500); shoot("whole-crowd-many")
+        prefs = prefs.copy(others = false); settle(); assertNull(areas.last()); shoot("whole-crowd-off")
+        prefs = prefs.copy(others = true); settle(); assertNotNull(areas.last()); press(ok); settle(); assertNull(areas.last())
     }
 }
