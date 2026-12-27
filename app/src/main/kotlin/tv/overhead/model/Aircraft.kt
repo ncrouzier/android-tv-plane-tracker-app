@@ -90,7 +90,7 @@ data class Track(
         const val SILENT_MS = 60_000L
         private const val MAX_COAST_MS = 10 * 3_600_000L
         // Lower than this it has probably landed.
-        private const val COAST_ABOVE_FT = 10_000
+        const val COAST_ABOVE_FT = 10_000
         private const val EASE_MS = 1500.0
         private const val MAX_RECKON_MS = 45_000L
         private const val DROP_MS = 60_000L

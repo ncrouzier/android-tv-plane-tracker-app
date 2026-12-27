@@ -74,6 +74,13 @@ class ScreenTest {
         settle()
     }
 
+    /** Holds a button for a second, on a remote that repeats it. */
+    private fun hold(code: Int) {
+        fun send(action: Int, repeat: Int) = rule.runOnUiThread { rule.activity.window.decorView.dispatchKeyEvent(KeyEvent(0, 0, action, code, repeat)) }
+        for (i in 0..9) { send(KeyEvent.ACTION_DOWN, i); settle(100) }
+        send(KeyEvent.ACTION_UP, 0); settle()
+    }
+
     private fun shoot(name: String): Bitmap {
         val v = rule.activity.window.decorView
         val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
@@ -238,7 +245,7 @@ class ScreenTest {
         rule.onNodeWithText("Following, ${list.size} of ${list.size}").assertIsDisplayed(); shoot("follow")
         press(down); assertEquals(Watch(list[0].hex, true), watched); shoot("follow-next")
         press(ok); assertEquals(Watch(list[0].hex, true), watched); rule.onNodeWithText("Whole flight", substring = true).assertExists()
-        back(); settle(); assertNull(watched); assertEquals(Mode.BOARD, prefs.mode); assertFalse(rule.activity.isFinishing)
+        back(); back(); settle(); assertNull(watched); assertEquals(Mode.BOARD, prefs.mode); assertFalse(rule.activity.isFinishing)
     }
 
     @Test fun backReturnsToWhereFollowingStarted() {
@@ -290,7 +297,12 @@ class ScreenTest {
         for (m in listOf(Mode.SKY, Mode.SPOTLIGHT)) { prefs = prefs.copy(mode = m); settle(1500); settle(3500); rule.onNodeWithText("Altitude, last", substring = true).assertIsDisplayed(); shoot("flight-${m.name.lowercase()}") }
         press(ok); settle(); shoot("flight-map"); press(ok); settle(); rule.onNodeWithText("Whole flight, 1 of", substring = true).assertIsDisplayed(); shoot("flight-whole")
         for (b in listOf(MapBox.TOP_RIGHT, MapBox.NONE)) { prefs = prefs.copy(mapBox = b); settle(); shoot("flight-whole-${b.name.lowercase()}") }
-        press(ok); assertNull(watched); assertEquals(Mode.SPOTLIGHT, prefs.mode) // the third press lets go, without Back
+        prefs = prefs.copy(mapBox = MapBox.BOTTOM_LEFT); settle()
+        press(ok); assertEquals(Watch(hex, true), watched); rule.onNodeWithText("Following, 1 of", substring = true).assertIsDisplayed() // and close again
+        press(ok); rule.onNodeWithText("Whole flight, 1 of", substring = true).assertIsDisplayed()
+        back(); rule.onNodeWithText("Following, 1 of", substring = true).assertIsDisplayed(); assertEquals(Watch(hex, true), watched) // Back goes one step
+        hold(ok); assertNull(watched); assertEquals(Mode.SPOTLIGHT, prefs.mode) // letting go, without Back
+        rule.onNodeWithText("Menu").assertDoesNotExist(); press(ok); rule.onNodeWithText("Menu").assertIsDisplayed()
     }
 
     @Test fun keepsFollowingWithoutASignal() {
@@ -303,9 +315,9 @@ class ScreenTest {
     }
 
     @Test fun findsAFlight() {
-        var find by mutableStateOf<FindState>(FindState.Idle); var asked = ""; var found: Aircraft? = null
+        var find by mutableStateOf<FindState>(FindState.Idle); var asked = ""; var found: Aircraft? = null; var chosen: Pick? = null; var picks by mutableStateOf(emptyList<Pick>())
         prefs = Prefs(demo = true); sky = demoSky()
-        rule.setContent { Root(prefs, sky, search, { prefs = it(prefs) }, {}, {}, {}, onWatch = { watched = it }, find = find, onFind = { asked = it }, onFound = { found = it; sky = sky.copy(tracks = sky.tracks + (it.hex to Track(it, listOf(it.position)))) }) }
+        rule.setContent { Root(prefs, sky, search, { prefs = it(prefs) }, {}, {}, {}, onWatch = { watched = it }, find = find, onFind = { asked = it }, picks = picks, onChoose = { chosen = it }, onFound = { found = it; sky = sky.copy(tracks = sky.tracks + (it.hex to Track(it, listOf(it.position)))) }) }
         settle(); press(KeyEvent.KEYCODE_MENU); shoot("menu")
         repeat(mainMenu(prefs, {}, go = {}).indexOfFirst { it.name == "Find a flight" }) { press(down) }; press(ok)
         rule.onNode(hasSetTextAction()).assertIsFocused().performTextInput("ba178"); press(down, ok); assertEquals("ba178", asked)
@@ -313,7 +325,9 @@ class ScreenTest {
         find = FindState.Busy; settle()
         find = FindState.Found(List(40) { a.copy(hex = if (it == 0) a.hex else "$it", callsign = "BAW${9 + it}") }, (1..39).associate { "$it" to "New York (JFK) to London (LHR)" }, 63); settle(); shoot("find")
         repeat(20) { press(down) }; rule.onNodeWithText("BAW29", substring = true).assertIsDisplayed(); shoot("find-scrolled"); repeat(20) { press(up) }
-        press(ok); settle()
+        press(ok); assertEquals("BAW9", chosen!!.label); assertNull(found)
+        find = FindState.Locating("BAW9"); settle(); rule.onNodeWithText("Looking for where BAW9", substring = true).assertIsDisplayed()
+        find = FindState.Open(a); settle(); settle(); find = FindState.Idle; settle()
         assertEquals(a, found); assertEquals(Mode.MAP, prefs.mode); assertEquals(Watch("777777", true), watched); shoot("find-followed")
         rule.onNodeWithText("Below the horizon", substring = true).assertIsDisplayed()
         press(up); assertEquals(true, watched!!.follow) // the buttons work again
@@ -357,6 +371,24 @@ class ScreenTest {
         val at = (pageItems(Page.GENERAL, prefs) {} + generalItems(prefs, {}, {}, false) {}).indexOfFirst { it.name.startsWith("Use Overhead") }
         repeat(at) { press(KeyEvent.KEYCODE_DPAD_DOWN) }; press(KeyEvent.KEYCODE_DPAD_CENTER)
         rule.onNodeWithText("This TV hides its screensaver settings", substring = true).assertIsDisplayed()
+    }
+
+    @Test fun earlierChoicesAndResultsStay() {
+        val now = SystemClock.elapsedRealtime()
+        val a = Demo.aircraft(LatLon(35.0, -150.0), 0)[0].copy(positionAt = now)
+        val kept = FindState.Found(List(5) { a.copy(hex = "$it", callsign = "RYR${10 + it}") }, (0..4).associate { "$it" to "Dublin (DUB) to London (STN)" }, 30, "ryanair dublin", at = now - 12 * 60_000)
+        val picks = List(8) { Pick("a$it", "BAW$it", "BAW$it", "New York (JFK) to London (LHR)") }
+        var find by mutableStateOf<FindState>(kept); var chosen: Pick? = null; var asked: String? = null
+        prefs = Prefs(demo = true); sky = demoSky()
+        rule.setContent { Root(prefs, sky, search, { prefs = it(prefs) }, {}, {}, {}, find = find, onFind = { asked = it }, picks = picks, onChoose = { chosen = it }) }
+        settle(); press(KeyEvent.KEYCODE_MENU); repeat(2) { press(KeyEvent.KEYCODE_DPAD_DOWN) }; press(KeyEvent.KEYCODE_DPAD_CENTER)
+        rule.onNodeWithText("“ryanair dublin”: 30 found, the nearest 5, 12 min ago").assertIsDisplayed(); shoot("find-kept")
+        rule.onNode(hasSetTextAction()).assertIsFocused() // ready for a new search
+        press(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER); assertTrue("$chosen", chosen!!.label.startsWith("RYR"))
+        press(KeyEvent.KEYCODE_DPAD_LEFT); repeat(12) { press(KeyEvent.KEYCODE_DPAD_UP) }; repeat(6) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
+        rule.onNodeWithText("BAW3").assertIsDisplayed(); shoot("find-kept-scrolled"); press(KeyEvent.KEYCODE_DPAD_CENTER); assertEquals(picks[3], chosen)
+        find = FindState.Message("BAW3 is on the ground now.", kept); settle(); rule.onNodeWithText("BAW3 is on the ground now.").assertIsDisplayed(); rule.onNodeWithText("RYR10", substring = true).assertExists()
+        asked = null; back(); assertEquals("", asked) // stops looking
     }
 
     @Test fun boxSizes() {

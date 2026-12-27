@@ -59,11 +59,22 @@ sealed interface SearchState {
 sealed interface FindState {
     data object Idle : FindState
     data object Busy : FindState
-    data class Message(val text: String) : FindState
-    /** [routes] by address, where known. [total] can be more than are listed. */
-    data class Found(val aircraft: List<Aircraft>, val routes: Map<String, String> = emptyMap(), val total: Int = aircraft.size) : FindState
+    /** Looking for where a chosen flight is now. */
+    data class Locating(val name: String) : FindState
+    /** [kept] is what was listed before, to choose another from. */
+    data class Message(val text: String, val kept: Found? = null) : FindState
+    /** [routes] by address, where known. [total] can be more than are listed. [note] stands in for the usual heading. */
+    data class Found(
+        val aircraft: List<Aircraft>, val routes: Map<String, String> = emptyMap(), val total: Int = aircraft.size,
+        val query: String = "", val note: String? = null, val at: Long = SystemClock.elapsedRealtime(),
+    ) : FindState
+    /** A chosen flight has been found, and the map can go to it. */
+    data class Open(val aircraft: Aircraft) : FindState
 
-    companion object { const val MOST = 40 }
+    companion object {
+        const val MOST = 40
+        const val KEEP_MS = 30 * 60_000L
+    }
 }
 
 /** The aircraft picked with the remote, and whether the map stays centred on it. */
@@ -72,6 +83,28 @@ data class Watch(val hex: String, val follow: Boolean)
 /** Where else to ask about when following an aircraft whose surroundings reach past what was fetched around the TV. */
 fun chase(home: LatLon, fetched: Double, view: Double, followed: LatLon?): LatLon? =
     followed?.takeIf { Geo.distance(home, it) + view > fetched }
+
+private const val UNREACHABLE = "Couldn’t reach the flight-data services. Try again in a minute."
+
+/** The last search results, and whether they were demo traffic. Here so that they outlive the screen. */
+internal var lastFound: Pair<Boolean, FindState.Found>? = null
+
+/** Asks for a chosen flight again: first the flight, then the aircraft that flew it. [known] is where it was last. */
+internal fun locate(p: Pick, known: Aircraft?, kept: FindState.Found?, ask: (Feeds.By, String) -> Feeds.Result): FindState {
+    if (p.callsign != null) {
+        val r = ask(Feeds.By.CALLSIGN, p.callsign)
+        (r.aircraft.find { it.hex == p.hex } ?: r.aircraft.firstOrNull())?.let { return FindState.Open(it) }
+    }
+    val r = ask(Feeds.By.HEX, p.hex)
+    r.aircraft.firstOrNull()?.let { a ->
+        // Some aircraft leave out their callsign now and then.
+        return if (p.callsign == null || a.callsign == null) FindState.Open(a)
+        else FindState.Found(listOf(a), note = "${p.label} is not in the air now. The same aircraft is flying as:")
+    }
+    // Silent but high up, probably over an ocean: go where it should be, and keep listening.
+    if (r.grounded.isEmpty() && known != null && (known.altitudeFt ?: 0) > Track.COAST_ABOVE_FT) return FindState.Open(known)
+    return FindState.Message(if (r.grounded.isNotEmpty()) "${p.label} is on the ground now." else "${p.label} can’t be heard now. It may have landed, or be out of reach of any receiver.", kept)
+}
 
 class SkyViewModel(app: Application) : AndroidViewModel(app) {
     val settings = Settings(app.getSharedPreferences("overhead", Context.MODE_PRIVATE))
@@ -86,6 +119,8 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
     private val _find = MutableStateFlow<FindState>(FindState.Idle)
     val find: StateFlow<FindState> = _find
     private var findJob: Job? = null
+    private val picked = Picks(app.getSharedPreferences("overhead", Context.MODE_PRIVATE))
+    val picks: StateFlow<List<Pick>> = picked.list
     private val flightSearch by lazy { FlightSearch(feeds, app.assets.open("towns.txt").bufferedReader().useLines(Town::read)) }
     private val pasts = HashMap<String, Pair<Long, List<Fix>>>()
     private var updatesCheckedAt: Long? = null
@@ -197,22 +232,54 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
     fun findFlight(query: String) {
         findJob?.cancel()
         val q = Flights.tidy(query)
-        if (q.isEmpty()) { _find.value = FindState.Idle; return }
+        if (q.isEmpty()) { _find.value = kept() ?: FindState.Idle; return }
         val home = settings.prefs.value.home.position
         val coded = q.any { it.isDigit() } || '-' in q
-        if (coded) shown { it.callsign.holds(q) || it.registration.holds(q) || _sky.value.routes[it.callsign]?.flightNumber.holds(q) }?.let { _find.value = it; return }
+        if (coded) shown { it.callsign.holds(q) || it.registration.holds(q) || _sky.value.routes[it.callsign]?.flightNumber.holds(q) }?.let { show(it, query); return }
         if (settings.prefs.value.demo) {
-            _find.value = mentioned(query) ?: FindState.Message("Only the demo traffic can be searched now. Turn demo traffic off to search real flights.")
+            show(mentioned(query) ?: FindState.Message("Only the demo traffic can be searched now. Turn demo traffic off to search real flights."), query)
             return
         }
         _find.value = FindState.Busy
         findJob = viewModelScope.launch {
-            _find.value = try {
+            val answer = try {
                 withContext(Dispatchers.IO) { search(query, q, home) { ensureActive() } }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                FindState.Message("Couldn’t reach the flight-data services. Try again in a minute.")
+                FindState.Message(UNREACHABLE)
+            }
+            show(answer, query)
+        }
+    }
+
+    private fun show(s: FindState, query: String) {
+        val demo = settings.prefs.value.demo
+        val state = if (s is FindState.Found) s.copy(query = query.trim()).also { lastFound = demo to it } else s
+        _find.value = state
+    }
+
+    /** The last results, for half an hour. */
+    private fun kept(): FindState.Found? =
+        lastFound?.takeIf { (demo, f) -> demo == settings.prefs.value.demo && SystemClock.elapsedRealtime() - f.at < FindState.KEEP_MS }?.second
+
+    /** Finds where a flight chosen from the results, or an earlier choice, is by now. */
+    fun pick(p: Pick) {
+        findJob?.cancel()
+        val now = SystemClock.elapsedRealtime()
+        val listed = kept()?.aircraft?.find { it.hex == p.hex && it.callsign == p.callsign }
+        val shown = _sky.value.tracks[p.hex]?.aircraft?.takeIf { p.callsign == null || it.callsign == p.callsign }
+        val known = listOfNotNull(shown, listed).maxByOrNull { it.positionAt }
+        if (known != null && (settings.prefs.value.demo || now - known.positionAt < Track.SILENT_MS)) { _find.value = FindState.Open(known); return }
+        if (settings.prefs.value.demo) { _find.value = FindState.Message("Turn demo traffic off to follow ${p.label}.", kept()); return }
+        _find.value = FindState.Locating(p.label)
+        findJob = viewModelScope.launch {
+            _find.value = try {
+                withContext(Dispatchers.IO) { locate(p, known, kept()) { by, v -> feeds.find(by, v, SystemClock::elapsedRealtime) } }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                FindState.Message(UNREACHABLE, kept())
             }
         }
     }
@@ -283,7 +350,11 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Starts watching an aircraft that a search found, which may be far outside the usual circle. */
     fun adopt(a: Aircraft) {
-        _find.value = FindState.Idle
+        if (!settings.prefs.value.demo) {
+            val route = kept()?.routes?.get(a.hex) ?: _sky.value.routes[a.callsign]?.let { "${it.from.city} (${it.from.code}) to ${it.to.city} (${it.to.code})" }
+            picked.add(Pick(a, route.orEmpty().ifEmpty { if (picks.value.any { it.label == a.label }) "" else listOfNotNull(Types.airline(a.callsign), a.typeName).joinToString(", ") }))
+        }
+        _find.value = kept() ?: FindState.Idle
         val now = SystemClock.elapsedRealtime()
         _sky.update { it.copy(tracks = Track.merge(it.tracks, if (a.hex in it.tracks) emptyList() else listOf(a), now, a.hex)) }
         watch(Watch(a.hex, true))

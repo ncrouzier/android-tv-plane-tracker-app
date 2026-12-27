@@ -225,4 +225,25 @@ class FlightTest {
             println("LIVE heights ${f.filterIndexed { i, _ -> i % maxOf(1, f.size / 14) == 0 }.map { it.altitudeFt }}")
         }
     }
+
+    @Test fun aChosenFlightIsFoundAgain() {
+        val p = Pick("abc", "BAW178", "BAW178", "x"); val a = plane(0).copy(callsign = "BAW178")
+        fun look(call: List<Aircraft> = emptyList(), hex: List<Aircraft> = emptyList(), ground: Boolean = false, known: Aircraft? = null) =
+            locate(p, known, null) { by, _ -> if (by == Feeds.By.CALLSIGN) Feeds.Result("", call, emptyList()) else Feeds.Result("", hex, if (ground) listOf("abc") else emptyList()) }
+        assertEquals(FindState.Open(a), look(call = listOf(a.copy(hex = "def"), a)))
+        assertEquals("def", (look(call = listOf(a.copy(hex = "def"))) as FindState.Open).aircraft.hex) // the same flight on another day
+        assertTrue((look(hex = listOf(a.copy(callsign = "BAW9"))) as FindState.Found).note!!.startsWith("BAW178 is not in the air"))
+        assertTrue(look(hex = listOf(a.copy(callsign = null))) is FindState.Open)
+        assertEquals("BAW178 is on the ground now.", (look(ground = true, known = a) as FindState.Message).text)
+        assertEquals(FindState.Open(a), look(known = a)); assertTrue(look(known = a.copy(altitudeFt = 2_000)) is FindState.Message); assertTrue(look() is FindState.Message)
+    }
+
+    @Test fun choicesAreKeptBetweenRuns() {
+        val store = org.robolectric.RuntimeEnvironment.getApplication().getSharedPreferences("p", 0)
+        val picks = Picks(store); repeat(10) { picks.add(Pick("$it", if (it == 9) null else "BAW$it", "BAW$it", "to $it")) }
+        picks.add(Pick("5b", "BAW5", "BAW5", "")) // again, on another aircraft, its route not known this time
+        val again = Picks(store).list.value
+        assertEquals(listOf("BAW5", "BAW9", "BAW8", "BAW7", "BAW6", "BAW4", "BAW3", "BAW2"), again.map { it.label }); assertEquals(Pick("5b", "BAW5", "BAW5", "to 5"), again[0]); assertNull(again[1].callsign)
+        store.edit().putString("picks", "nonsense").commit(); assertTrue(Picks(store).list.value.isEmpty())
+    }
 }

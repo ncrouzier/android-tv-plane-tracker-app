@@ -43,7 +43,8 @@ Press Menu, or OK while no aircraft is selected:
 - **Find a flight:** anywhere in the world, by airline (easyJet), airline and city (British Airways New York, or Delta from
   Paris to Atlanta), flight number (BA178, or British Airways 178), radio callsign (BAW178) or registration (G-VIIH).
   Small typing mistakes are forgiven. Airline searches cover flights in the published lists of routes. Anything else, such
-  as an aircraft type, is looked for among the traffic on screen
+  as an aircraft type, is looked for among the traffic on screen. The flights you chose last stay on this screen, and the
+  last results do for 30 minutes
 - **Logbook:** what has flown over: totals, the most frequent visitors, the most common and the rarest types, the busiest hours, and the latest
   flights. Left and right change page
 - **Colors:** six themes, and dimming after sunset
@@ -58,10 +59,10 @@ Press Menu, or OK while no aircraft is selected:
 - Left and right: change display
 - Up and down: select an aircraft, stepping through all those in range from the nearest. A frame marks it, and the lists
   on Radar and Board scroll to it
-- OK: follow the selected aircraft, keeping it in the middle of the map. Again: show its whole flight. Again: clear the
-  selection. With none selected, open the menu
+- OK: follow the selected aircraft, keeping it in the middle of the map. Again: switch between that
+  and its whole flight. Hold OK to clear the selection. With none selected, open the menu
 - Menu: open the menu
-- Back: close the menu, or stop following and clear the selection. With none selected, press it twice to leave the app
+- Back: close the menu, go back from the whole flight to following, or stop following and clear the selection. With none selected, press it twice to leave the app
 
 The range is in the menu. A followed aircraft is tracked wherever it goes. When nobody receives it, as often
 happens over oceans, the app says so, carries on along its last course as an estimate, and keeps asking for it until it

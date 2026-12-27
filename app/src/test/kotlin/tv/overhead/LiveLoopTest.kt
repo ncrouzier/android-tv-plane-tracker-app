@@ -11,6 +11,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import tv.overhead.data.Pick
 import tv.overhead.data.Place
 import tv.overhead.model.LatLon
 
@@ -55,7 +56,15 @@ class LiveLoopTest {
             println("LIVE typed $q: ${(f as? FindState.Found)?.let { "${it.total}, ${it.routes.values.firstOrNull()}" } ?: f}")
             assertTrue(q, if (q == "zzyzzx") f is FindState.Message else f is FindState.Found && f.routes.values.all { "(DUB)" in it })
         }
+        // The last results are still there, and choosing one leads to it, wherever it is by now.
+        model.findFlight(""); assertNull((model.find.value as FindState.Found).note); assertEquals("ryanairr to dublin", (model.find.value as FindState.Found).query)
+        for (p in listOf(Pick((model.find.value as FindState.Found).aircraft.last()), Pick(known.hex, null, "x", ""))) {
+            model.pick(p)
+            withTimeoutOrNull(12_000) { while (model.find.value is FindState.Locating) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); kotlinx.coroutines.delay(100) } }
+            println("LIVE pick ${p.label}: ${(model.find.value as? FindState.Open)?.aircraft?.label ?: model.find.value}"); assertTrue(model.find.value is FindState.Open)
+        }
         model.adopt((found as FindState.Found).aircraft[0])
+        assertEquals(known.hex, model.picks.value.first().hex); assertTrue(model.find.value is FindState.Found)
         assertTrue(known.hex in model.sky.value.tracks)
         val moved = withTimeoutOrNull(30_000) { model.sky.first { (it.history?.fixes?.size ?: 0) >= 3 } }
         println("LIVE history ${model.sky.value.history?.fixes?.size} fixes, loading ${model.sky.value.history?.loading}")

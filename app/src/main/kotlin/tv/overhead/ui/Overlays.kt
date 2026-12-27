@@ -1,5 +1,6 @@
 package tv.overhead.ui
 
+import android.os.SystemClock
 import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -167,22 +168,25 @@ fun Setup(
 
 /** Finds one aircraft by name, wherever in the world it is. */
 @Composable
-fun FindFlight(state: FindState, onFind: (String) -> Unit, onClose: () -> Unit, onPick: (Aircraft) -> Unit, modifier: Modifier = Modifier) {
+fun FindFlight(state: FindState, picks: List<Pick>, onFind: (String) -> Unit, onClose: () -> Unit, onPick: (Pick) -> Unit, modifier: Modifier = Modifier) {
     var query by remember { mutableStateOf("") }
     val first = remember { FocusRequester() }
     val results = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { first.requestFocus() }
-    LaunchedEffect(state) { if (state is FindState.Found) results.requestFocus() }
+    // Results from before stay beside the search field. Only new ones take the focus.
+    LaunchedEffect(state) { if (state is FindState.Found && SystemClock.elapsedRealtime() - state.at < 3_000) results.requestFocus() }
     Row(modifier.fillMaxSize().background(Ink.black).padding(horizontal = SafeX, vertical = 48.dp), horizontalArrangement = Arrangement.spacedBy(44.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Label("Find a flight", Type.title.copy(fontSize = Type.title.fontSize * 1.2f))
-            Label("Anywhere in the world. The map goes to the one you choose and follows it.", Type.body, Modifier.padding(bottom = 12.dp), Ink.dim, maxLines = 2)
+            if (picks.isEmpty()) Label("Anywhere in the world. The map goes to the one you choose and follows it.", Type.body, Modifier.padding(bottom = 12.dp), Ink.dim, maxLines = 2)
             Box(Modifier.focusRequester(first)) { SearchField(query, "Flight, airline, city", { query = it }) { keyboard?.hide(); onFind(query) } }
             Choice("Search", null, Modifier) { onFind(query) }
             Choice("Close", null, Modifier, onClose)
-            Label("For example:", Type.small, Modifier.padding(top = 4.dp))
-            for (e in listOf("British Airways New York", "easyJet from Paris to Nice", "Delta 178, or DL178", "G-VIIH (a registration)")) Label(e, Type.small, color = Ink.text)
+            if (picks.isNotEmpty()) Label("Chosen before", Type.small, Modifier.padding(top = 4.dp))
+            for (p in picks) Choice(p.label, p.detail, Modifier) { onPick(p) }
+            if (picks.isEmpty()) Label("For example:", Type.small, Modifier.padding(top = 4.dp))
+            if (picks.isEmpty()) for (e in listOf("British Airways New York", "easyJet from Paris to Nice", "Delta 178, or DL178", "G-VIIH (a registration)")) Label(e, Type.small, color = Ink.text)
         }
         val list = rememberScrollState()
         LaunchedEffect(state) { list.scrollTo(0) }
@@ -190,18 +194,27 @@ fun FindFlight(state: FindState, onFind: (String) -> Unit, onClose: () -> Unit, 
             when (state) {
                 FindState.Idle -> {}
                 FindState.Busy -> Label("Searching… A big airline can take up to 20 seconds.", Type.body, color = Ink.dim, maxLines = 2)
+                is FindState.Locating -> Label("Looking for where ${state.name} is now…", Type.body, color = Ink.dim, maxLines = 2)
                 is FindState.Message -> Label(state.text, Type.body, color = Ink.amber, maxLines = 7)
-                is FindState.Found -> Label(when { state.total == 1 -> "1 found"; state.total > state.aircraft.size -> "${state.total} found, the nearest ${state.aircraft.size}:"; else -> "${state.total} found, nearest first" }, Type.small)
+                is FindState.Found, is FindState.Open -> {}
             }
-            if (state is FindState.Found) {
-                state.aircraft.forEachIndexed { i, a ->
+            val found = state as? FindState.Found ?: (state as? FindState.Message)?.kept
+            if (found != null) {
+                Label(found.note ?: heading(found), Type.small, maxLines = 2)
+                found.aircraft.forEachIndexed { i, a ->
                     val what = listOfNotNull(a.typeName, a.registration).joinToString(", ")
-                    val route = state.routes[a.hex]
-                    Choice(if (route == null) a.label else "${a.label}, ${a.typeName ?: "type not known"}", route ?: listOfNotNull(Types.airline(a.callsign), what.ifEmpty { null }).joinToString(", "), if (i == 0) Modifier.focusRequester(results) else Modifier) { onPick(a) }
+                    val route = found.routes[a.hex]
+                    Choice(if (route == null) a.label else "${a.label}, ${a.typeName ?: "type not known"}", route ?: listOfNotNull(Types.airline(a.callsign), what.ifEmpty { null }).joinToString(", "), if (i == 0) Modifier.focusRequester(results) else Modifier) { onPick(Pick(a)) }
                 }
             }
         }
     }
+}
+
+private fun heading(f: FindState.Found): String {
+    val minutes = (SystemClock.elapsedRealtime() - f.at) / 60_000
+    val count = when { f.total == 1 -> "1 found"; f.total > f.aircraft.size -> "${f.total} found, the nearest ${f.aircraft.size}"; else -> "${f.total} found, nearest first" }
+    return (if (f.query.isEmpty()) "" else "“${f.query}”: ") + count + if (minutes < 1) "" else ", $minutes min ago"
 }
 
 @Composable
@@ -234,7 +247,7 @@ private fun SearchField(value: String, hint: String, onChange: (String) -> Unit,
                 if (it.type == KeyEventType.KeyUp) keyboard?.show()
                 return@onPreviewKeyEvent true
             }
-            val dir = when (it.key) { Key.DirectionUp -> FocusDirection.Up; Key.DirectionDown -> FocusDirection.Down; else -> null }
+            val dir = when (it.key) { Key.DirectionUp -> FocusDirection.Up; Key.DirectionDown -> FocusDirection.Down; Key.DirectionRight -> FocusDirection.Right; else -> null }
             if (dir != null && it.type == KeyEventType.KeyDown) focus.moveFocus(dir) else dir != null
         },
         textStyle = Type.body, singleLine = true, cursorBrush = SolidColor(Ink.cyan), interactionSource = source,

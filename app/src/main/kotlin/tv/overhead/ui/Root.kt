@@ -16,7 +16,9 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import android.os.SystemClock
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import tv.overhead.FindState
 import tv.overhead.SearchState
 import tv.overhead.SkyState
@@ -33,6 +35,7 @@ fun Root(
     updates: UpdateState = UpdateState.Unknown, onUpdate: () -> Unit = {}, onWatch: (Watch?) -> Unit = {},
     find: FindState = FindState.Idle, onFind: (String) -> Unit = {}, onFound: (Aircraft) -> Unit = {},
     logbook: Logbook? = null, onLogbook: () -> Unit = {}, onScreensaver: () -> Boolean = { false }, idle: Boolean = false,
+    picks: List<Pick> = emptyList(), onChoose: (Pick) -> Unit = {},
 ) {
     if (Ink.theme != prefs.theme) Ink.theme = prefs.theme
     var settingUp by remember { mutableStateOf(!prefs.ready) }
@@ -42,15 +45,17 @@ fun Root(
         BackHandler(enabled = prefs.ready) { settingUp = false }
         Setup(search, onDevice, onSearch, { onPick(it); settingUp = false }, { update { it.copy(demo = true) }; settingUp = false })
     } else {
-        Displays(prefs, sky, update, { settingUp = true }, updates, onUpdate, onWatch, find, onFind, onFound, logbook, onLogbook, onScreensaver, idle)
+        Displays(prefs, sky, update, { settingUp = true }, updates, onUpdate, onWatch, find, onFind, onFound, logbook, onLogbook, onScreensaver, idle, picks, onChoose)
     }
 }
+
+private const val HOLD_MS = 700L
 
 @Composable
 private fun Displays(
     prefs: Prefs, sky: SkyState, update: ((Prefs) -> Prefs) -> Unit, changePlace: () -> Unit, updates: UpdateState, onUpdate: () -> Unit,
     onWatch: (Watch?) -> Unit, find: FindState, onFind: (String) -> Unit, onFound: (Aircraft) -> Unit,
-    logbook: Logbook?, onLogbook: () -> Unit, onScreensaver: () -> Boolean, idle: Boolean,
+    logbook: Logbook?, onLogbook: () -> Unit, onScreensaver: () -> Boolean, idle: Boolean, picks: List<Pick>, onChoose: (Pick) -> Unit,
 ) {
     // The aircraft chosen with up and down, and whether the map is following it.
     var chosen by remember { mutableStateOf<String?>(null) }
@@ -141,24 +146,40 @@ private fun Displays(
         say(null)
         strip = false
     }
+    /** Also gives up on anything still being looked for. */
+    fun closeFind() { finding = false; onFind("") }
+
+    fun sayWhat() = say(
+        when {
+            !follow -> "OK follows $chosenName on the map. Back, or holding OK, clears the selection."
+            !whole -> "OK: whole flight. Hold OK: stop following."
+            else -> "OK: closer view. Hold OK: stop following."
+        },
+    )
+
     // Once leaving, the next press goes to Android, which closes the app.
     if (!idle) BackHandler(enabled = book != null || menu || finding || chosen != null || !leaving) {
         when {
             book != null -> book = null
-            finding -> finding = false
+            finding -> closeFind()
             menu -> if (page == Page.MAIN) menu = false else go(Page.MAIN)
+            following && whole -> { whole = false; sayWhat() }
             chosen != null -> release()
             else -> { say("Press Back again to leave Overhead"); leaving = true }
         }
     }
 
-    fun sayWhat() = say(
+    val scope = rememberCoroutineScope()
+    // While OK is down on a selection. Holding it lets go, for remotes without Back, and not all of them repeat the key.
+    var holding by remember { mutableStateOf<Job?>(null) }
+
+    fun okOnSelection() {
         when {
-            !follow -> "OK follows $chosenName on the map. Back clears the selection."
-            !whole -> "Following $chosenName. Press OK for its whole flight."
-            else -> "The whole flight of $chosenName. OK or Back clears the selection."
-        },
-    )
+            !following -> { cameFrom = prefs.mode.takeIf { it != Mode.MAP }; follow = true; whole = false; update { it.copy(mode = Mode.MAP) } }
+            else -> whole = !whole
+        }
+        sayWhat()
+    }
 
     fun step(by: Int) {
         val now = SystemClock.elapsedRealtime()
@@ -182,6 +203,12 @@ private fun Displays(
         val open = e.key == Key.Menu
         if (finding) return false
         if (dx == 0 && dy == 0 && !ok && !open) return false
+        if (ok && e.type == KeyEventType.KeyUp) {
+            val short = holding?.isActive == true
+            holding?.cancel()
+            holding = null
+            if (short && chosen != null) okOnSelection()
+        }
         if (e.type != KeyEventType.KeyDown) return true
         if ((ok || open) && e.nativeKeyEvent.repeatCount > 0) return true
         book?.let {
@@ -204,14 +231,7 @@ private fun Displays(
             return true
         }
         when {
-            ok && chosen != null -> {
-                // Each press goes one step on, and the last lets go, so that it can all be done without Back.
-                when {
-                    !following -> { cameFrom = prefs.mode.takeIf { it != Mode.MAP }; follow = true; whole = false; update { it.copy(mode = Mode.MAP) }; sayWhat() }
-                    !whole -> { whole = true; sayWhat() }
-                    else -> release()
-                }
-            }
+            ok && chosen != null -> { holding?.cancel(); holding = scope.launch { delay(HOLD_MS); release() } }
             ok || open -> { say(null); menu = true; page = Page.MAIN; selected = 0; resetting = false }
             dx != 0 -> { say(null); update { it.copy(mode = Mode.entries[Math.floorMod(it.mode.ordinal + dx, Mode.entries.size)]) } }
             else -> step(dy)
@@ -248,7 +268,10 @@ private fun Displays(
             Menu(page, items, selected.coerceAtMost(items.lastIndex))
         }
         book?.let { LogbookScreen(it, logbook, bookRow, prefs, Modifier.offset { shift }) }
-        if (finding) FindFlight(find, onFind, { finding = false }, { a ->
+        if (finding) FindFlight(find, picks, onFind, ::closeFind, onChoose)
+        LaunchedEffect(finding, find) {
+            val a = (find as? FindState.Open)?.aircraft
+            if (!finding || a == null) return@LaunchedEffect
             onFound(a)
             cameFrom = prefs.mode.takeIf { it != Mode.MAP }
             chosen = a.hex
@@ -258,6 +281,6 @@ private fun Displays(
             finding = false
             update { it.copy(mode = Mode.MAP) }
             sayWhat()
-        })
+        }
     }
 }
