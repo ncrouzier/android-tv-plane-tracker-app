@@ -30,6 +30,19 @@ class FlightTest {
         assertTrue(Traces.parse(trace()).isEmpty())
     }
 
+    @Test fun theRecentRecordFillsInWhatTheFullOneMisses() {
+        val full = trace(point(0, 50.0, 0.0, "\"ground\""), point(60, 50.1, 0.0, 2000), point(600, 51.0, 0.0, 20000))
+        val recent = trace(point(500, 50.8, 0.0, 17000), point(600, 51.0, 0.0, 20000), point(700, 51.2, 0.0, 23000), point(1200, 52.0, 0.0, 30000))
+        fun get(f: String?, r: String?) = Traces.flight("4005C0") { u -> assertTrue(u.endsWith("/4005c0")); (if ("/full/" in u) f else r) ?: throw HttpException(404) }
+        val both = get(full, recent)
+        assertEquals(0, both.first().altitudeFt); assertEquals(30000, both.last().altitudeFt); assertEquals(1730001200500L, both.last().at)
+        assertEquals(both.map { it.at }.sorted().distinct(), both.map { it.at })
+        assertEquals(20000, get(full, null).last().altitudeFt); assertEquals(17000, get(null, recent).first().altitudeFt); assertTrue(get(null, null).isEmpty())
+        // Out of requests: say so for the full record, so that it is tried again, but keep the full one without the other.
+        assertEquals(20000, Traces.flight("a") { u -> if ("/full/" in u) full else throw HttpException(429) }.last().altitudeFt)
+        assertThrows(HttpException::class.java) { Traces.flight("a") { throw HttpException(429) } }
+    }
+
     @Test fun compressedAnswersAreRead() {
         val z = java.io.ByteArrayOutputStream().also { o -> java.util.zip.GZIPOutputStream(o).use { it.write("hello".toByteArray()) } }.toByteArray()
         assertEquals("hello", String(Http.unzip(z))); assertEquals("hello", String(Http.unzip("hello".toByteArray())))
@@ -195,5 +208,21 @@ class FlightTest {
             println("LIVE search $q: ${ask.airlines.map { it.code }}, ${r.aircraft.size} flying, ${r.grounded} on the ground, ${(System.nanoTime() - t) / 1_000_000} ms, ${r.aircraft.take(2).map { it.label + " " + r.routes[it.hex] }}")
         }
         Standing.forget()
+    }
+
+    @Test fun liveTraces() {
+        org.junit.Assume.assumeTrue(System.getenv("OVERHEAD_LIVE") == "1")
+        val feeds = Feeds()
+        // One near London and one long flight, cruising. Only two, as the service allows 500 requests a day.
+        val near = feeds.near(LatLon(51.5, -0.1), 250 * 1852.0) { 0 }.aircraft.first { Types.isAirlineCallsign(it.callsign) && (it.altitudeFt ?: 0) > 30_000 }
+        val far = FlightSearch(feeds, towns).let { f -> f.run(f.understand("british airways new york")!!, LatLon(40.0, -73.0), { 0 }) }.aircraft.firstOrNull()
+        for (a in listOfNotNull(near, far)) {
+            val f = Traces.flight(a.hex)
+            println("LIVE trace ${a.label} ${a.type} now ${a.altitudeFt} ft: ${f.size} points, ${f.firstOrNull()?.altitudeFt}..${f.maxOfOrNull { it.altitudeFt ?: 0 }}..${f.lastOrNull()?.altitudeFt} ft, " +
+                "${f.count { it.gap }} gaps, ${(f.last().at - f.first().at) / 60_000} min, started ${f.first().position}, ended ${(System.currentTimeMillis() - f.last().at) / 1000} s ago, " +
+                "${(Geo.distance(f.last().position, a.position) / 1000).toInt()} km from it, longest step ${f.zipWithNext().maxOf { (p, q) -> Geo.distance(p.position, q.position) / 1000 }.toInt()} km")
+            assertTrue("behind", System.currentTimeMillis() - f.last().at < 180_000)
+            println("LIVE heights ${f.filterIndexed { i, _ -> i % maxOf(1, f.size / 14) == 0 }.map { it.altitudeFt }}")
+        }
     }
 }

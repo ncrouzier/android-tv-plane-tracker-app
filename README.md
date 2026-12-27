@@ -133,7 +133,7 @@ A local release build uses the debug key unless `SIGNING_KEY_FILE` (the `.p12` f
 | Used for | Service |
 | --- | --- |
 | Aircraft positions and flight search | [adsb.fi](https://adsb.fi), falling back to adsb.lol |
-| Flight so far | adsb.lol, which allows 500 requests a day |
+| Flight so far | adsb.lol, which allows 500 requests a day. Each aircraft selected takes two |
 | Origin and destination | adsbdb, then [Virtual Radar Server standing data](https://github.com/vradarserver/standing-data) (public domain) |
 | Place search | Open-Meteo |
 | Map | OpenStreetMap |
