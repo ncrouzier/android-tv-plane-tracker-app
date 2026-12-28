@@ -396,36 +396,37 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun lookUpRoutes() {
-        /** When a route turned out not to be what the aircraft was flying. */
-        val doubted = HashMap<String, Long>()
+        val keeper = RouteKeeper()
         while (true) {
             val s = _sky.value
-            val clock = SystemClock.elapsedRealtime()
-            fun wanted(x: Sighting): Boolean {
-                val call = x.aircraft.callsign ?: return false
-                if (!Types.isAirlineCallsign(call)) return false
-                if (call !in s.routes) return true
-                val since = doubted[call]?.let { clock - it }
-                if (since != null && since < 600_000) return false
-                // After a while it may be on its next leg, or the doubt may have been about a turn on the way.
-                return s.routes[call]?.contradictedBy(s.flying(x)) ?: (since != null)
-            }
             val home = settings.prefs.value.home
-            val next = if (s.source == null || s.source == SkyState.DEMO_SOURCE) null else
-                sightings(s.tracks.values, home.position, home.elevation, SystemClock.elapsedRealtime())
-                    .let { all -> all.filter { it.aircraft.hex == watch.value?.hex } + all.take(60) }
-                    .firstOrNull(::wanted)
+            val clock = SystemClock.elapsedRealtime()
+            var next: Sighting? = null
+            if (s.source != null && s.source != SkyState.DEMO_SOURCE) {
+                val all = sightings(s.tracks.values, home.position, home.elevation, clock)
+                // Every one is checked each time, to know for how long a route has looked wrong.
+                for (x in (all.filter { it.aircraft.hex == watch.value?.hex } + all.take(60)).distinctBy { it.aircraft.hex }) {
+                    val call = x.aircraft.callsign?.takeIf(Types::isAirlineCallsign) ?: continue
+                    if (call in s.routes && x.track.silentFor(clock) > Track.SILENT_MS) continue // its heading is old news
+                    when (val step = keeper.check(call, call in s.routes, s.routes[call], s.flying(x), clock)) {
+                        RouteKeeper.Step.Keep -> {}
+                        RouteKeeper.Step.Ask -> next = next ?: x
+                        is RouteKeeper.Step.Restore -> {
+                            keeper.restored(call, clock)
+                            _sky.update { if (it.source == SkyState.DEMO_SOURCE) it else it.copy(routes = it.routes + (call to step.route)) }
+                        }
+                    }
+                }
+            }
             if (next == null) {
                 delay(2_000)
                 continue
             }
             try {
                 val call = next.aircraft.callsign!!
-                val again = call in s.routes
-                val route = withContext(Dispatchers.IO) { Routes.find(call, s.flying(next)) }
-                if (doubted.size > 500) doubted.clear()
-                if (again) doubted[call] = clock
-                _sky.update { if (it.source == SkyState.DEMO_SOURCE) it else it.copy(routes = trim(it.routes) + (call to route)) }
+                val answer = withContext(Dispatchers.IO) { Routes.look(call, s.flying(next)) }
+                keeper.answered(call, answer, s.routes.keys, SystemClock.elapsedRealtime())
+                _sky.update { if (it.source == SkyState.DEMO_SOURCE) it else it.copy(routes = trim(it.routes) + (call to answer.route)) }
                 delay(500)
             } catch (e: CancellationException) {
                 throw e

@@ -146,8 +146,8 @@ A local release build uses the debug key unless `SIGNING_KEY_FILE` (the `.p12` f
 
 None needs a key. They are run for personal, non-commercial use, so check each one's terms before publishing or
 selling the app. Positions come from volunteers' receivers, so coverage varies, and some aircraft are not shown.
-Routes come from published lists: ones that do not fit where the aircraft is, which way it is going or where it took off
-are left out, but the rest can still be out of date.
+Routes come from published lists: ones that do not fit where the aircraft is, which way it has been going for a few minutes, or where
+it took off are left out, but the rest can still be out of date.
 
 The position sent to the flight-data services is rounded to two decimals (about 1 km). While you follow an aircraft that
 is far away, they are also asked about the area around it. Place searches go to

@@ -167,12 +167,15 @@ data class Route(val airline: String?, val from: Airport, val to: Airport, val f
         return via < direct * 1.25 + 150_000
     }
 
+    /** True if the aircraft is known to have taken off from another airport. */
+    fun startsElsewhere(f: Flying) = f.start != null && Geo.distance(f.start, from.position) > 60_000
+
     /**
      * True if the aircraft is plainly on another flight: it took off somewhere else, or is leaving the airport that
      * it should be arriving at. Allows for the turns that are usual around airports and in holding patterns.
      */
     fun contradictedBy(f: Flying): Boolean {
-        if (f.start != null && Geo.distance(f.start, from.position) > 60_000) return true
+        if (startsElsewhere(f)) return true
         if (f.track == null) return false
         val done = Geo.distance(from.position, f.position)
         val left = Geo.distance(f.position, to.position)

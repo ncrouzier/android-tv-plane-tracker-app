@@ -145,6 +145,36 @@ class FlightTest {
         assertTrue(wrong.contradictedBy(Flying(LatLon(32.7, -89.6), 225.0, -1_200, 8_000)))
     }
 
+    /** A plane checked every ten seconds. Returns what the last check said, or the first that was not to keep going. */
+    private fun RouteKeeper.watch(route: Route?, from: Int, to: Int, f: (Int) -> Flying): Pair<Int, RouteKeeper.Step> {
+        for (t in from..to step 10) check("X", true, route, f(t), t * 1000L).let { if (it != RouteKeeper.Step.Keep) return t to it }
+        return to to RouteKeeper.Step.Keep
+    }
+
+    @Test fun turnsDoNotCostAnAircraftItsRoute() {
+        val r = Route(null, jan, dca); val far = LatLon(38.0, -78.4) // 150 km short of Washington
+        val towards = Flying(far, 55.0, 0, 20_000); val back = towards.copy(track = 235.0)
+        assertTrue(back.let(r::contradictedBy)); assertFalse(towards.let(r::contradictedBy))
+        fun shown() = RouteKeeper().also { assertEquals(RouteKeeper.Step.Ask, it.check("X", false, null, towards, 0)); it.answered("X", Routes.Answer(r), emptySet(), 0) }
+        // An hour in a holding pattern, two minutes each way.
+        assertEquals(RouteKeeper.Step.Keep, shown().watch(r, 10, 3600) { t -> if (t / 120 % 2 == 0) back else towards }.second)
+        // Really going the other way: looked up again after three minutes.
+        assertEquals(310 to RouteKeeper.Step.Ask, shown().watch(r, 10, 3600) { t -> if (t < 130) towards else back })
+        // Not heard for a while in between does not count as going the wrong way all along.
+        shown().let { k -> k.check("X", true, r, back, 10_000); assertEquals(RouteKeeper.Step.Keep, k.check("X", true, r, back, 400_000)) }
+        // Another airport to start from settles it at once.
+        assertEquals(RouteKeeper.Step.Ask, shown().check("X", true, r, towards.copy(start = dsm.position), 10_000))
+    }
+
+    @Test fun aRouteThatWasLeftOutCanComeBack() {
+        val r = Route(null, jan, dca); val towards = Flying(LatLon(38.0, -78.4), 55.0, 0, 20_000); val back = towards.copy(track = 235.0)
+        fun hidden() = RouteKeeper().also { it.answered("X", Routes.Answer(null, r), emptySet(), 0) }
+        assertEquals(240 to RouteKeeper.Step.Restore(r), hidden().watch(null, 10, 3600) { t -> if (t < 60) back else towards })
+        assertEquals(600 to RouteKeeper.Step.Ask, hidden().watch(null, 10, 3600) { back }) // it may be on its next leg
+        assertEquals(RouteKeeper.Step.Keep, RouteKeeper().also { it.answered("X", Routes.Answer(null), emptySet(), 0) }.watch(null, 10, 7200) { back }.second) // not listed: not asked about again
+        val kept = Routes.look("QFA42", Flying(LatLon(-20.0, 125.0), 300.0, 0, 36_000), ::fetch); assertNull(kept.route); assertEquals("CGK", kept.doubted!!.from.code)
+    }
+
     @Test fun aRouteThatIsTheWrongWayRoundIsLeftOut() {
         fun side(name: String, a: Airport) = """"$name":{"iata_code":"${a.code}","municipality":"${a.city}","latitude":${a.position.lat},"longitude":${a.position.lon}}"""
         val old = """{"response":{"flightroute":{"callsign_iata":"US5359",${side("origin", jan)},${side("destination", dca)}}}}"""

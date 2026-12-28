@@ -13,24 +13,30 @@ object Routes {
      * Origin and destination for an airline callsign, or null if nobody knows. Published routes go out of date, so
      * one that does not pass near the aircraft loses to one that does, and one that it cannot be on is left out.
      */
-    fun find(callsign: String, now: Flying? = null, fetch: (String) -> String = Http::text): Route? {
+    fun find(callsign: String, now: Flying? = null, fetch: (String) -> String = Http::text): Route? = look(callsign, now, fetch).route
+
+    /** [doubted] is a route that was found, but that the aircraft does not look to be on just now. */
+    class Answer(val route: Route?, val doubted: Route? = null)
+
+    fun look(callsign: String, now: Flying? = null, fetch: (String) -> String = Http::text): Answer {
         fun possible(r: Route?) = r != null && (now == null || !r.contradictedBy(now))
         fun good(r: Route?) = r != null && possible(r) && (now == null || r.plausibleFor(now.position))
         val plain = normal(callsign)
         var second: Route? = null // possible, but not near its line
+        var doubted: Route? = null
         var error: Exception? = null
         fun ask(look: () -> Route?): Route? {
             val r = try { missing(null, look) } catch (e: Exception) { error = e; null }
             if (good(r)) return r
-            second = second ?: r?.takeIf(::possible)
+            if (possible(r)) second = second ?: r else doubted = doubted ?: r
             return null
         }
         // The first list is right about twice as often as the other, going by where aircraft are really heading.
-        ask { Standing.route(plain, now, fetch) }?.let { return it }
-        for (name in setOf(callsign, plain)) ask { parse(fetch("https://api.adsbdb.com/v0/callsign/$name")) }?.let { return it }
+        ask { Standing.route(plain, now, fetch) }?.let { return Answer(it) }
+        for (name in setOf(callsign, plain)) ask { parse(fetch("https://api.adsbdb.com/v0/callsign/$name")) }?.let { return Answer(it) }
         // Without an answer from both it is too soon to say that nobody knows.
         if (second == null) error?.let { throw it }
-        return second
+        return Answer(second, doubted)
     }
 
     /** Crews type in leading zeros that published flights do not have: QFA042 is QFA42. */
