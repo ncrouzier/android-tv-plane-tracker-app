@@ -136,7 +136,7 @@ A local release build uses the debug key unless `SIGNING_KEY_FILE` (the `.p12` f
 | --- | --- |
 | Aircraft positions and flight search | [adsb.fi](https://adsb.fi), falling back to adsb.lol |
 | Flight so far | adsb.lol, which allows 500 requests a day. Each aircraft selected takes two |
-| Origin and destination | adsbdb, then [Virtual Radar Server standing data](https://github.com/vradarserver/standing-data) (public domain) |
+| Origin and destination | [Virtual Radar Server standing data](https://github.com/vradarserver/standing-data) (public domain), then adsbdb |
 | Place search | Open-Meteo |
 | Map | OpenStreetMap |
 | Photos of the exact aircraft | airport-data.com, by transponder address, then registration. Photos of a different registration or type are refused |
@@ -146,8 +146,8 @@ A local release build uses the debug key unless `SIGNING_KEY_FILE` (the `.p12` f
 
 None needs a key. They are run for personal, non-commercial use, so check each one's terms before publishing or
 selling the app. Positions come from volunteers' receivers, so coverage varies, and some aircraft are not shown.
-Routes come from a callsign database: ones that do not fit the aircraft's position are hidden, but the rest can
-still be out of date.
+Routes come from published lists: ones that do not fit where the aircraft is, which way it is going or where it took off
+are left out, but the rest can still be out of date.
 
 The position sent to the flight-data services is rounded to two decimals (about 1 km). While you follow an aircraft that
 is far away, they are also asked about the area around it. Place searches go to

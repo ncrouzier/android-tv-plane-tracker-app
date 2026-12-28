@@ -1,5 +1,6 @@
 package tv.overhead.model
 
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.min
 
@@ -155,12 +156,34 @@ fun pickNearest(previous: String?, list: List<Sighting>): Sighting? {
 
 data class Airport(val code: String, val city: String, val position: LatLon)
 
+/** What an aircraft is doing, to check a published route against. [start] is where it took off, if that is known. */
+data class Flying(val position: LatLon, val track: Double? = null, val climbFpm: Int? = null, val altitudeFt: Int? = null, val start: LatLon? = null)
+
 data class Route(val airline: String?, val from: Airport, val to: Airport, val flightNumber: String? = null) {
     /** Published routes are sometimes out of date. Only trust one the aircraft could plausibly be flying. */
     fun plausibleFor(p: LatLon): Boolean {
         val direct = Geo.distance(from.position, to.position)
         val via = Geo.distance(from.position, p) + Geo.distance(p, to.position)
         return via < direct * 1.25 + 150_000
+    }
+
+    /**
+     * True if the aircraft is plainly on another flight: it took off somewhere else, or is leaving the airport that
+     * it should be arriving at. Allows for the turns that are usual around airports and in holding patterns.
+     */
+    fun contradictedBy(f: Flying): Boolean {
+        if (f.start != null && Geo.distance(f.start, from.position) > 60_000) return true
+        if (f.track == null) return false
+        val done = Geo.distance(from.position, f.position)
+        val left = Geo.distance(f.position, to.position)
+        val away = abs(Geo.angleDiff(f.track, Geo.bearing(f.position, to.position)))
+        val climb = f.climbFpm ?: 0
+        val height = f.altitudeFt ?: 0
+        if (climb > 500 && height > 5_000 && left < done && away > 90) return true
+        if (climb < -500 && height < 15_000 && done < left && done > 15_000 && away > 90 && abs(Geo.angleDiff(f.track, Geo.bearing(f.position, from.position))) < 60) return true
+        // Low, coming down, and still where it should have started: it is landing there.
+        if (climb < -500 && height < 5_000 && done < 40_000 && left > 120_000) return true
+        return away > 110 && left > 80_000 && done > 60_000
     }
 
     fun progress(p: LatLon): Float {

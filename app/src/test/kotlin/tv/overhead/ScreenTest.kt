@@ -135,7 +135,7 @@ class ScreenTest {
         val now = SystemClock.elapsedRealtime()
         val tracks = Track.merge(emptyMap(), got.aircraft, now)
         val calls = sightings(tracks.values, home.position, 20.0, now).mapNotNull { it.aircraft.callsign }.filter { Types.isAirlineCallsign(it) }.take(12)
-        val routes = calls.associateWith { Thread.sleep(300); Routes.find(it, sightings(tracks.values, home.position, 20.0, now).first { s -> s.aircraft.callsign == it }.position) }
+        val routes = calls.associateWith { Thread.sleep(300); Routes.find(it, sightings(tracks.values, home.position, 20.0, now).first { s -> s.aircraft.callsign == it }.let { s -> Flying(s.position, s.aircraft.track, s.aircraft.climbFpm, s.aircraft.altitudeFt) }) }
         println("LIVE ${got.source} ${got.aircraft.size} aircraft, ${routes.values.count { it != null }}/${calls.size} routes")
         start(Prefs(place = home, mode = Mode.MAP, units = Units.IMPERIAL), SkyState(tracks, routes, got.source, now, seen = tracks.keys.associateWith { 1 }))
         runBlocking {

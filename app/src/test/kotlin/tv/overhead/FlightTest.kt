@@ -95,6 +95,7 @@ class FlightTest {
     }
 
     private val files = mapOf(
+        "airlines/schema-01/airlines.csv" to "Code,Name,ICAO,IATA,PositioningFlightPattern,CharterFlightPattern\nQFA,Qantas,QFA,QF,,\n",
         "routes/schema-01/Q/QFA-all.csv" to "\uFEFFCallsign,Code,Number,AirlineCode,AirportCodes\r\nQFA4,QFA,4,QFA,KJFK-YSSY\r\nQFA42,QFA,42,QFA,WIII-YSSY\r\nQFA1,QFA,1,QFA,YSSY-WSSS-EGLL\r\n",
         "routes/schema-01/R/RYR-8.csv" to "Callsign,Code,Number,AirlineCode,AirportCodes\nRYR82,RYR,82,RYR,EGLL-WSSS",
         "airports/schema-01/W/WI.csv" to "Code,Name,ICAO,IATA,Location,CountryISO2,Latitude,Longitude,AltitudeFeet\nWIII,\"Soekarno, Hatta\",WIII,CGK,Jakarta,ID,-6.1256,106.6559,34\n",
@@ -109,21 +110,52 @@ class FlightTest {
     }
 
     @Test fun secondSourceFillsInRoutes() {
-        val r = Routes.find("QFA042", LatLon(-20.0, 130.0), 140.0, ::fetch)!!
+        val r = Routes.find("QFA042", Flying(LatLon(-20.0, 130.0), 140.0), ::fetch)!!
         assertEquals("CGK" to "SYD", r.from.code to r.to.code); assertEquals("Jakarta", r.from.city)
-        assertTrue(asked.any { it.endsWith("callsign/QFA42") })
+        assertEquals("Qantas" to "QF42", r.airline to r.flightNumber); assertTrue(asked.none { "adsbdb" in it }) // the other list was not needed
         // Several legs: the one it is on.
-        assertEquals("SIN" to "LHR", Routes.find("QFA1", LatLon(20.0, 75.0), 315.0, ::fetch)!!.let { it.from.code to it.to.code })
-        assertEquals("SYD" to "SIN", Routes.find("QFA1", LatLon(-20.0, 130.0), 315.0, ::fetch)!!.let { it.from.code to it.to.code })
-        assertEquals("LHR", Routes.find("RYR82", null, null, ::fetch)!!.from.code)
-        assertNull(Routes.find("QFA9", null, null, ::fetch))
+        assertEquals("SIN" to "LHR", Routes.find("QFA1", Flying(LatLon(20.0, 75.0), 315.0), ::fetch)!!.let { it.from.code to it.to.code })
+        assertEquals("SYD" to "SIN", Routes.find("QFA1", Flying(LatLon(-20.0, 130.0), 315.0), ::fetch)!!.let { it.from.code to it.to.code })
+        assertEquals("LHR", Routes.find("RYR82", null, ::fetch)!!.from.code)
+        assertNull(Routes.find("QFA9", null, ::fetch))
     }
 
     @Test fun anOutdatedRouteLosesToOneThatFits() {
         val old = """{"response":{"flightroute":{"callsign_iata":"QF42","airline":{"name":"Qantas"},"origin":{"iata_code":"JFK","municipality":"New York","latitude":40.6,"longitude":-73.8},"destination":{"iata_code":"LAX","municipality":"Los Angeles","latitude":33.9,"longitude":-118.4}}}}"""
         val both = { u: String -> if ("adsbdb" in u) old else fetch(u) }
-        assertEquals("CGK", Routes.find("QFA42", LatLon(-20.0, 130.0), 140.0, both)!!.from.code)
-        assertEquals("JFK", Routes.find("QFA42", LatLon(39.0, -95.0), 250.0, both)!!.from.code)
+        assertEquals("CGK", Routes.find("QFA42", Flying(LatLon(-20.0, 130.0), 140.0), both)!!.from.code)
+        assertEquals("JFK", Routes.find("QFA42", Flying(LatLon(39.0, -95.0), 250.0), both)!!.from.code)
+    }
+
+    private val dca = Airport("DCA", "Washington", LatLon(38.852, -77.038)); private val jan = Airport("JAN", "Jackson", LatLon(32.311, -90.076)); private val dsm = Airport("DSM", "Des Moines", LatLon(41.534, -93.663))
+
+    @Test fun aRouteMustGoTheWayTheAircraftGoes() {
+        val wrong = Route(null, jan, dca); val right = Route(null, dca, dsm)
+        // JIA5359, climbing out of Washington to the west.
+        val out = Flying(LatLon(38.96, -77.60), 264.0, 2432, 15_325)
+        assertTrue(wrong.contradictedBy(out)); assertFalse(right.contradictedBy(out))
+        assertTrue(wrong.contradictedBy(out.copy(climbFpm = 0, altitudeFt = 33_000, position = LatLon(39.5, -82.0)))) // and still, in the cruise
+        assertTrue(wrong.contradictedBy(Flying(LatLon(38.9, -77.1), start = dca.position))); assertFalse(right.contradictedBy(Flying(LatLon(38.9, -77.1), start = dca.position)))
+        // Arriving there: on the way in, downwind, going around, holding.
+        for (f in listOf(Flying(LatLon(38.0, -79.0), 60.0, -1500, 12_000), Flying(LatLon(38.95, -77.2), 330.0, -800, 5_000), Flying(LatLon(38.9, -77.05), 330.0, 2_000, 2_500), Flying(LatLon(38.6, -77.8), 240.0, 0, 11_000)))
+            assertFalse("$f", wrong.contradictedBy(f))
+        assertTrue(right.contradictedBy(Flying(LatLon(38.95, -77.15), 330.0, -800, 2_700))) // landing where it should be leaving from
+        // Leaving Jackson the opposite way round, as the runway requires, and descending back towards it.
+        assertFalse(wrong.contradictedBy(Flying(LatLon(32.3, -90.3), 230.0, 2_500, 6_000)))
+        assertTrue(wrong.contradictedBy(Flying(LatLon(32.7, -89.6), 225.0, -1_200, 8_000)))
+    }
+
+    @Test fun aRouteThatIsTheWrongWayRoundIsLeftOut() {
+        fun side(name: String, a: Airport) = """"$name":{"iata_code":"${a.code}","municipality":"${a.city}","latitude":${a.position.lat},"longitude":${a.position.lon}}"""
+        val old = """{"response":{"flightroute":{"callsign_iata":"US5359",${side("origin", jan)},${side("destination", dca)}}}}"""
+        val out = Flying(LatLon(38.96, -77.60), 264.0, 2432, 15_325)
+        fun look(second: String?) = Routes.find("JIA5359", out) { u -> Standing.forget(); when { "adsbdb" in u -> old
+            "routes" in u && second != null -> "Callsign,Code,Number,AirlineCode,AirportCodes\nJIA5359,JIA,5359,JIA,$second\n"
+            "airports" in u -> "Code,Name,ICAO,IATA,Location,CountryISO2,Latitude,Longitude,AltitudeFeet\nKDCA,Reagan,KDCA,DCA,Washington,US,38.852,-77.038,15\nKDSM,Des Moines,KDSM,DSM,Des Moines,US,41.534,-93.663,958\nKJAN,Jackson,KJAN,JAN,Jackson,US,32.311,-90.076,346\n"
+            else -> throw HttpException(404) } }
+        assertEquals("DCA" to "DSM", look("KDCA-KDSM")!!.let { it.from.code to it.to.code })
+        assertEquals("DCA" to "JAN", look("KJAN-KDCA-KJAN")!!.let { it.from.code to it.to.code }) // the leg back
+        assertNull(look(null)); assertThrows(java.io.IOException::class.java) { Routes.find("JIA5359", out) { throw java.io.IOException() } }; assertNull(look("KJAN-KDCA")); Standing.forget()
     }
 
     @Test fun understandsWhatPeopleTypeIn() {
@@ -274,5 +306,25 @@ class FlightTest {
         repeat(2) { runCatching { feeds.wide(LatLon(51.0, 0.0)) { 0 } } }; feeds.find(Feeds.By.HEX, "1") { 0 }; urls.clear()
         assertTrue(runCatching { feeds.wide(LatLon(51.0, 0.0)) { 0 } }.isFailure); assertTrue(urls.isEmpty())
         assertTrue(Feeds(0) { "{\"ac\":[\n]}" }.wide(LatLon(51.0, 0.0)) { 0 }.isEmpty())
+    }
+
+    @Test fun liveRoutesGoTheRightWay() {
+        org.junit.Assume.assumeTrue(System.getenv("OVERHEAD_LIVE") == "1")
+        val feeds = Feeds(); var none = 0; var same = 0; var changed = 0; var dropped = 0
+        fun kind(r: Route?, f: Flying) = if (r == null) "missing" else if (r.contradictedBy(f)) "wrong way" else if (!r.plausibleFor(f.position)) "off its line" else "fits"
+        val scores = java.util.TreeMap<String, Int>(); var differ = 0
+        for (c in listOf(LatLon(38.95, -77.45), LatLon(33.64, -84.43), LatLon(41.98, -87.9), LatLon(51.4, -0.4), LatLon(34.0, -118.2))) for (a in feeds.near(c, 90_000.0) { 0 }.aircraft.filter { Types.isAirlineCallsign(it.callsign) }.take(18)) {
+            val f = Flying(a.position, a.track, a.climbFpm, a.altitudeFt)
+            val listed = runCatching { Routes.missing(null) { Routes.parse(Http.text("https://api.adsbdb.com/v0/callsign/${a.callsign}")) } }.getOrNull()
+            val second = runCatching { Standing.route(Routes.normal(a.callsign!!), f, Http::text) }.getOrNull()
+            for ((n, r) in listOf("first" to listed, "second" to second)) scores.merge(n + " " + kind(r, f), 1, Int::plus)
+            if (listed != null && second != null && kind(listed, f) == "fits" && kind(second, f) == "fits" && Geo.distance(listed.from.position, second.from.position) + Geo.distance(listed.to.position, second.to.position) > 100_000) differ++
+            if (listed == null) { none++; continue }
+            if (!listed.contradictedBy(f)) { same++; continue }
+            val now = runCatching { Routes.find(a.callsign!!, f) }.getOrNull(); if (now == null) dropped++ else changed++
+            println("LIVE route ${a.callsign} ${a.altitudeFt} ft ${a.climbFpm} fpm track ${a.track?.toInt()}, ${(Geo.distance(a.position, listed.from.position) / 1000).toInt()} km from ${listed.from.code}, ${(Geo.distance(a.position, listed.to.position) / 1000).toInt()} km to ${listed.to.code}: now ${now?.let { it.from.code + "-" + it.to.code }}")
+        }
+        println("LIVE route sources $scores, both fit but differ $differ")
+        println("LIVE route kept $same, replaced $changed, dropped $dropped, not listed $none")
     }
 }

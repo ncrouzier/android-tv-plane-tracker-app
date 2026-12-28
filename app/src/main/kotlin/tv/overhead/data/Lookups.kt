@@ -2,6 +2,7 @@ package tv.overhead.data
 
 import org.json.JSONObject
 import tv.overhead.model.Airport
+import tv.overhead.model.Flying
 import tv.overhead.model.Geo
 import tv.overhead.model.LatLon
 import tv.overhead.model.Route
@@ -10,19 +11,26 @@ import java.net.URLEncoder
 object Routes {
     /**
      * Origin and destination for an airline callsign, or null if nobody knows. Published routes go out of date, so
-     * one that does not pass near [at] loses to one that does.
+     * one that does not pass near the aircraft loses to one that does, and one that it cannot be on is left out.
      */
-    fun find(callsign: String, at: LatLon? = null, track: Double? = null, fetch: (String) -> String = Http::text): Route? {
-        fun good(r: Route?) = r != null && (at == null || r.plausibleFor(at))
+    fun find(callsign: String, now: Flying? = null, fetch: (String) -> String = Http::text): Route? {
+        fun possible(r: Route?) = r != null && (now == null || !r.contradictedBy(now))
+        fun good(r: Route?) = r != null && possible(r) && (now == null || r.plausibleFor(now.position))
         val plain = normal(callsign)
-        var first: Route? = null
-        for (name in setOf(callsign, plain)) {
-            val r = missing(null) { parse(fetch("https://api.adsbdb.com/v0/callsign/$name")) }
+        var second: Route? = null // possible, but not near its line
+        var error: Exception? = null
+        fun ask(look: () -> Route?): Route? {
+            val r = try { missing(null, look) } catch (e: Exception) { error = e; null }
             if (good(r)) return r
-            first = first ?: r
+            second = second ?: r?.takeIf(::possible)
+            return null
         }
-        val r = Standing.route(plain, at, track, fetch)
-        return if (good(r)) r else first ?: r
+        // The first list is right about twice as often as the other, going by where aircraft are really heading.
+        ask { Standing.route(plain, now, fetch) }?.let { return it }
+        for (name in setOf(callsign, plain)) ask { parse(fetch("https://api.adsbdb.com/v0/callsign/$name")) }?.let { return it }
+        // Without an answer from both it is too soon to say that nobody knows.
+        if (second == null) error?.let { throw it }
+        return second
     }
 
     /** Crews type in leading zeros that published flights do not have: QFA042 is QFA42. */
@@ -57,7 +65,7 @@ object Routes {
 object Standing {
     private const val BASE = "https://raw.githubusercontent.com/vradarserver/standing-data/main"
     private val files = object : LinkedHashMap<String, String>(16, 0.75f, true) {
-        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, String>) = size > 24
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, String>) = size > 90
     }
 
     private fun file(path: String, fetch: (String) -> String): String = synchronized(files) { files[path] }
@@ -109,19 +117,24 @@ object Standing {
         }
     }
 
-    fun route(callsign: String, at: LatLon?, track: Double?, fetch: (String) -> String): Route? {
+    fun route(callsign: String, now: Flying?, fetch: (String) -> String): Route? {
+        val at = now?.position
+        val track = now?.track
         val airline = callsign.take(3)
         val folder = "routes/schema-01/${airline[0]}"
         // The largest airlines are split by the first digit of the flight number.
         val codes = (row(file("$folder/$airline-all.csv", fetch), callsign) ?: row(file("$folder/$airline-${callsign[3]}.csv", fetch), callsign))?.getOrNull(4) ?: return null
         val stops = codes.split('-').map { airport(it, fetch) ?: return null }
         // Some flights have several legs. Take the one it is on: near the line, and heading the right way.
-        val leg = stops.zipWithNext().filter { (a, b) -> a.code != b.code }.minByOrNull { (a, b) ->
+        val leg = stops.zipWithNext().filter { (a, b) -> a.code != b.code }
+            .let { legs -> legs.filter { (a, b) -> now == null || !Route(null, a, b).contradictedBy(now) }.ifEmpty { legs } }.minByOrNull { (a, b) ->
             if (at == null) return@minByOrNull 0.0
             val detour = (Geo.distance(a.position, at) + Geo.distance(at, b.position)) / Geo.distance(a.position, b.position).coerceAtLeast(1.0)
             detour + if (track == null) 0.0 else kotlin.math.abs(Geo.angleDiff(track, Geo.bearing(at, b.position))) / 600
         } ?: return null
-        return Route(null, leg.first, leg.second)
+        val company = Routes.missing(emptyList()) { airlines(fetch) }.find { it.code == airline }
+        val number = callsign.drop(3)
+        return Route(company?.name, leg.first, leg.second, if (company == null || company.iata.length != 2 || !number.all(Char::isDigit)) null else company.iata + number)
     }
 
     private fun airport(code: String, fetch: (String) -> String): Airport? {

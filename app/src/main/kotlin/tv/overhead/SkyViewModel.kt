@@ -43,6 +43,12 @@ data class SkyState(
     /** False while the route is still to be looked up. */
     fun routeSettled(a: Aircraft) = a.callsign in routes || !Types.isAirlineCallsign(a.callsign ?: "")
 
+    /** What is known of this aircraft's movements. Where it took off is known only for the selected one. */
+    fun flying(s: Sighting) = Flying(
+        s.position, s.aircraft.track, s.aircraft.climbFpm, s.aircraft.altitudeFt,
+        history?.takeIf { it.hex == s.aircraft.hex && it.fromTheGround }?.fixes?.first()?.position,
+    )
+
     fun routeFor(s: Sighting): Route? {
         val r = routes[s.aircraft.callsign] ?: return null
         return r.takeIf { source == DEMO_SOURCE || it.plausibleFor(s.position) }
@@ -390,20 +396,35 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun lookUpRoutes() {
+        /** When a route turned out not to be what the aircraft was flying. */
+        val doubted = HashMap<String, Long>()
         while (true) {
             val s = _sky.value
+            val clock = SystemClock.elapsedRealtime()
+            fun wanted(x: Sighting): Boolean {
+                val call = x.aircraft.callsign ?: return false
+                if (!Types.isAirlineCallsign(call)) return false
+                if (call !in s.routes) return true
+                val since = doubted[call]?.let { clock - it }
+                if (since != null && since < 600_000) return false
+                // After a while it may be on its next leg, or the doubt may have been about a turn on the way.
+                return s.routes[call]?.contradictedBy(s.flying(x)) ?: (since != null)
+            }
             val home = settings.prefs.value.home
             val next = if (s.source == null || s.source == SkyState.DEMO_SOURCE) null else
                 sightings(s.tracks.values, home.position, home.elevation, SystemClock.elapsedRealtime())
                     .let { all -> all.filter { it.aircraft.hex == watch.value?.hex } + all.take(60) }
-                    .firstOrNull { Types.isAirlineCallsign(it.aircraft.callsign ?: "") && it.aircraft.callsign !in s.routes }
+                    .firstOrNull(::wanted)
             if (next == null) {
                 delay(2_000)
                 continue
             }
             try {
                 val call = next.aircraft.callsign!!
-                val route = withContext(Dispatchers.IO) { Routes.find(call, next.position, next.aircraft.track) }
+                val again = call in s.routes
+                val route = withContext(Dispatchers.IO) { Routes.find(call, s.flying(next)) }
+                if (doubted.size > 500) doubted.clear()
+                if (again) doubted[call] = clock
                 _sky.update { if (it.source == SkyState.DEMO_SOURCE) it else it.copy(routes = trim(it.routes) + (call to route)) }
                 delay(500)
             } catch (e: CancellationException) {
@@ -458,7 +479,7 @@ class SkyViewModel(app: Application) : AndroidViewModel(app) {
             val asked = Types.isAirlineCallsign(s.callsign)
             _sight.value = SightState(s, null, asked)
             if (asked) {
-                val r = withContext(Dispatchers.IO) { runCatching { Routes.find(s.callsign!!, s.pass?.position, s.pass?.track) }.getOrNull() }
+                val r = withContext(Dispatchers.IO) { runCatching { Routes.find(s.callsign!!, s.pass?.let { Flying(it.position, it.track, null, it.altitudeFt) }) }.getOrNull() }
                 _sight.value = SightState(s, r?.takeIf { s.pass == null || it.plausibleFor(s.pass.position) }, false)
             }
         }
